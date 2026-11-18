@@ -2,7 +2,6 @@
 
 import argparse
 import csv
-import inspect
 import io
 import re
 import sys
@@ -27,6 +26,7 @@ from data_tools.datasets import challenge
 from data_tools.inputs import INPUT_REGISTRY, featurize, is_known_input
 from data_tools.load import cv_folds, load_data
 from models import REGISTRY, CYPModel, dimred
+from models.hyperparams import ModelSpec, parse_model_spec
 from models.TabPFN import WIDE_FEATURES as _TABPFN_WIDE
 from models.caruana import fit_caruana_weights
 from models.center_spread import center_spread, load_targets
@@ -294,9 +294,9 @@ def _combine(predictions: list[np.ndarray], method: str) -> np.ndarray:
     return _ENSEMBLE_METHODS[method](np.stack(predictions), axis=0)
 
 
-def _effective_seeds(cls: type[CYPModel], seeds: list[int | None]) -> list[int | None]:
+def _effective_seeds(cls: ModelSpec, seeds: list[int | None]) -> list[int | None]:
     """Seeds to train with: models without a `random_state` argument are fit once."""
-    return seeds if "random_state" in inspect.signature(cls.__init__).parameters else [None]
+    return seeds if cls.accepts("random_state") else [None]
 
 
 def _fold_views(
@@ -329,7 +329,7 @@ def _fold_views(
 
 
 def _fit_members(
-    cls: type[CYPModel],
+    cls: ModelSpec,
     X_train: np.ndarray,
     y_train: np.ndarray,
     X_val: np.ndarray,
@@ -561,14 +561,15 @@ def _rae(actual: np.ndarray, predicted: np.ndarray) -> float:
     return float(np.abs(actual - predicted).sum()) / deviation if deviation > 0.0 else float("nan")
 
 
-def _resolve_models(names: list[str]) -> list[type[CYPModel]]:
-    """Return model classes for the given names, or all registered models if names == ['all']."""
+def _resolve_models(names: list[str]) -> list[ModelSpec]:
+    """Parse `name` / `name(key=value, ...)` specs, or every registered model with defaults for ['all']."""
     if names == ["all"]:
-        return list(REGISTRY.values())
-    unknown = [n for n in names if n not in REGISTRY]
-    if unknown:
-        raise ValueError(f"Unknown models: {unknown}. Available: {list(REGISTRY.keys())}")
-    return [REGISTRY[n] for n in names]
+        return [ModelSpec(cls) for cls in REGISTRY.values()]
+    specs = [parse_model_spec(n) for n in names]
+    labels = [s.name for s in specs]
+    if len(set(labels)) != len(labels):
+        raise ValueError(f"Duplicate models: {sorted({n for n in labels if labels.count(n) > 1})}")
+    return specs
 
 
 def _resolve_inputs(groups: list[list[str]]) -> list[list[str]]:
@@ -969,7 +970,14 @@ def main() -> None:
         f"than {_CV_FILTER_RAE}x their out-of-fold RAE (leakage check). If no model passes, all are kept with a "
         "warning. Default with --nfolds: r2 RAE. Use 'none' to disable",
     )
-    parser.add_argument("--models", nargs="+", default=["all"], help="Model names to evaluate, or 'all'")
+    parser.add_argument(
+        "--models",
+        nargs="+",
+        default=["all"],
+        help="Models to evaluate, or 'all'. Each is a name, optionally with constructor arguments: "
+        "'ridge(loss=huber, alpha=10)' or ridge[loss=huber,alpha=10] (brackets need no shell quoting). "
+        f"Available: {list(REGISTRY)}",
+    )
     # The dataset is not a flag: `datasets.challenge()` names it and its target columns, and
     # CHALLENGE_DATASET picks another. These two only narrow which of its targets this run scores.
     scored = challenge()
@@ -1403,7 +1411,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, run_dir: Pat
             # Each reduction is its own input, labelled "<inputs> :: <spec>", scored and ensembled alongside the rest.
             input_label = base_label if reduction is None else f"{base_label} :: {reduction}"
             train_features, val_features, blind_features = base_train, base_val, base_blind
-            if reduction is None and base_train.shape[1] > _TABPFN_WIDE and any(c.name == "tabpfn" for c in model_classes):
+            if reduction is None and base_train.shape[1] > _TABPFN_WIDE and any(c.cls.name == "tabpfn" for c in model_classes):
                 print(
                     f"WARNING: tabpfn gets {base_train.shape[1]} features from {base_label} and no --dimred is set; "
                     f"it no longer reduces them itself (it used PCA to {_TABPFN_WIDE}). "

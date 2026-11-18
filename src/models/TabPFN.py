@@ -10,6 +10,7 @@ from typing import ClassVar, Literal
 import numpy as np
 
 from models.base import CYPModel
+from models.hyperparams import Float, Int
 
 # Above this many features evaluate-models warns when no --dimred is given.
 WIDE_FEATURES = 256
@@ -22,6 +23,10 @@ class TabPFN(CYPModel):
     """
 
     name: ClassVar[str] = "tabpfn"
+    search_space: ClassVar = {
+        "n_estimators": Int(4, 32, log=True, specials=("auto",)),
+        "softmax_temperature": Float(0.5, 1.0, specials=("auto",)),
+    }
 
     def __init__(
         self,

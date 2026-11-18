@@ -15,7 +15,7 @@ import polars as pl
 
 from data_tools.datasets import challenge
 from data_tools.inputs import INPUT_REGISTRY, featurize, is_known_input
-from models import REGISTRY
+from models.hyperparams import build_model, parse_model_spec
 from models.utils import drop_nan_rows
 from representations.chemprop_weights import parse_spec
 
@@ -431,8 +431,7 @@ def _generate_fold_predictions(
         list(scored_targets) if scored_targets is not None else list(challenge().targets)
     )
 
-    if model_name not in REGISTRY:
-        raise ValueError(f"Unknown model: {model_name!r}. Available: {list(REGISTRY.keys())}")
+    parse_model_spec(model_name)  # fail early on an unknown model or argument
 
     unknown = [n for n in input_names if not is_known_input(n)]
     if unknown:
@@ -589,7 +588,7 @@ def _generate_fold_predictions(
         if not np.isfinite(X_heldout).all():
             raise ValueError(f"Non-finite held-out features for {target}")
         
-        model = REGISTRY[model_name](**model_params)
+        model = build_model(model_name, model_params)
         model.fit(X_train, y_train)
         values = np.asarray(model.predict(X_heldout), dtype=np.float64)
 
@@ -773,8 +772,7 @@ def run_oof(
 
     data = _load_oof_data(data_path, folds_path, targets=targets)
 
-    if model_name not in REGISTRY:
-        raise ValueError(f"Unknown model: {model_name}")
+    parse_model_spec(model_name)  # fail early on an unknown model or argument
 
     if not input_names:
         raise ValueError("input_names is required")
@@ -980,9 +978,9 @@ def main() -> None:
     )
     parser.add_argument(
         "--model-name",
-        choices=list(REGISTRY),
         required=True,
-        help="Registered model to train for each fold.",
+        help="Model to train for each fold: a registered name, optionally with arguments, "
+             "e.g. 'ridge(loss=huber, alpha=10)'. --model-params override these.",
     )
     parser.add_argument(
         "--model-id",

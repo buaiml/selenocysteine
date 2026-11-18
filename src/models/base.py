@@ -1,9 +1,12 @@
 """Abstract base class for CYP challenge models."""
 
 from abc import ABC, abstractmethod
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from models.hyperparams import Param
 
 
 
@@ -14,6 +17,8 @@ class CYPModel(ABC):
     """
 
     name: ClassVar[str] = "base"
+    # Constructor arguments worth tuning, and where to look (see models.hyperparams).
+    search_space: ClassVar[dict[str, "Param"]] = {}
 
     @abstractmethod
     def fit(self, X: np.ndarray, y: np.ndarray) -> None:
