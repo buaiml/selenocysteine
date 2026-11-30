@@ -1,13 +1,16 @@
 """Does a neighbour's label say anything about this molecule, and in which space?
 
-`neighbour-transfer` is the model-free diagnostic to run *before* spending anything on
-`--input nn_features`. For every labelled molecule it takes the label of its nearest
-labelled neighbour among the other folds and rank-correlates the transferred label with
-the truth, one similarity space at a time. A space that cannot beat zero here has no
-read-across signal to give a model, whatever is built on top of it.
+The read-across section of `data explore`: the model-free diagnostic to run *before*
+spending anything on `--input nn_features`. For every labelled molecule it takes the label
+of its nearest labelled neighbour among the other folds and rank-correlates the transferred
+label with the truth, one similarity space at a time. A space that cannot beat zero here has
+no read-across signal to give a model, whatever is built on top of it.
 
-    neighbour-transfer
-    neighbour-transfer --spaces rdkit morgan maccs chemeleon --nfolds 5 --cv-split scaffold
+    data explore train
+    data explore train --spaces rdkit morgan maccs chemeleon --nfolds 5 --cv-split scaffold
+
+It needs labels, so `data explore` runs it only on a table that has some: a blinded set has
+nothing to transfer, and the section is skipped with a note saying so.
 
 Three numbers per target and space:
 
@@ -20,13 +23,10 @@ Three numbers per target and space:
                get *worse* as neighbours get closer, which pooling hides, so this column
                is the one to look at when the blind set is an analogue expansion.
 
-Everything comes from the scored dataset spec, so this works on whichever challenge the
-project is pointed at. Retrieval, blanking and the identity key are the shipped
-`nn_features` code, not a reimplementation of it, so the table describes what that input
-would actually see.
+Retrieval, blanking and the identity key are the shipped `nn_features` code, not a
+reimplementation of it, so the tables describe what that input would actually see.
 """
 
-import argparse
 import sys
 from pathlib import Path
 
@@ -37,15 +37,12 @@ from rich.console import Console
 from rich.table import Table
 from scipy import stats
 
-from data_tools import standardization
-from data_tools.datasets import challenge
-from data_tools.load import cv_folds, load_train, train_file
-from data_tools.paths import DATA_DIR, FEATURE_DIR
+from data_tools.load import cv_folds
 from representations.nn_features import NNOptions, _blank_twins, identity_keys, similarity_matrix
 
 console = Console()
 
-_DEFAULT_SPACES = ["rdkit", "morgan", "maccs", "avalon"]
+_DEFAULT_SPACES = ["rdkit", "morgan", "maccs", "avalon"]  # mirrored by data_cli.DEFAULT_SPACES
 _STRATUM_SPACE = "morgan"  # "analogue-rich" is a statement about shared substructure
 
 
@@ -138,82 +135,84 @@ def _table(title: str, column: str, results: dict[str, list[dict]], shorthand) -
     return table
 
 
-def main(argv: list[str] | None = None) -> None:
-    spec = challenge()
-    parser = argparse.ArgumentParser(
-        prog="neighbour-transfer", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
-    parser.add_argument("--spaces", nargs="+", default=_DEFAULT_SPACES, help="Registered input names to retrieve in")
-    parser.add_argument("--nfolds", type=int, default=5, help="Cross-validation folds (default: 5)")
-    parser.add_argument("--cv-split", default="scaffold", choices=["random", "scaffold", "butina"],
-                        help="Fold assignment strategy (default: scaffold)")
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--k", type=int, default=5, help="Neighbours behind the coherence ratio (default: 5)")
-    parser.add_argument("--identity", default="block", choices=["none", "inchikey", "block"],
-                        help="Structure-identity key blanked alongside the query (default: block)")
-    parser.add_argument("--stratum", type=float, default=0.5,
-                        help="ECFP4-Tanimoto nearest-neighbour similarity defining the analogue-rich stratum (default: 0.5)")
-    parser.add_argument("--targets", nargs="+", default=None,
-                        help=f"Targets of {spec.name} to score (default: all of them)")
-    parser.add_argument("--data-dir", type=Path, default=DATA_DIR)
-    parser.add_argument("--cache-dir", type=Path, default=FEATURE_DIR)
-    standardization.add_argument(parser)
-    args = parser.parse_args(argv)
-    standardization.set_mode(args.standardization)
+def read_across(
+    frame: pl.DataFrame,
+    targets: list[str],
+    *,
+    name: str = "dataset",
+    smiles_column: str = "SMILES",
+    spaces: list[str] | None = None,
+    n_folds: int = 5,
+    cv_split: str = "scaffold",
+    seed: int = 42,
+    k: int = 5,
+    identity: str = "block",
+    stratum: float = 0.5,
+    cache_dir: Path | None = None,
+    shorthand=None,
+) -> bool:
+    """Print the three read-across tables for `frame`, or say why there are none.
+
+    Returns False and prints a note when the table carries no label to transfer -- a blinded
+    set is the ordinary case -- so the caller can carry on without treating it as a failure.
+    """
+    shorthand = shorthand or (lambda target: target)
+    if not targets:
+        console.print(
+            f"[dim]read-across:[/] {name} has no label column, so there is nothing to transfer -- skipped"
+        )
+        return False
+
+    frame = frame.rename({smiles_column: "SMILES"}) if smiles_column != "SMILES" else frame
+    labelled = [t for t in targets if frame[t].is_finite().sum() >= 20]
+    if not labelled:
+        console.print(
+            f"[dim]read-across:[/] no target of {name} has 20 labelled molecules to correlate -- skipped"
+        )
+        return False
 
     try:
-        targets = spec.resolve_targets(args.targets)
+        folds = cv_folds(frame, n_folds=n_folds, split_type=cv_split, seed=seed)
     except ValueError as exc:
-        parser.error(str(exc))
+        console.print(f"[dim]read-across:[/] {exc} -- skipped")
+        return False
 
-    frame = load_train(args.data_dir / train_file())
-    frame = standardization.standardize_column(frame, spec.smiles_column)
-    if spec.smiles_column != "SMILES":
-        frame = frame.rename({spec.smiles_column: "SMILES"})
-    try:
-        folds = cv_folds(frame, n_folds=args.nfolds, split_type=args.cv_split, seed=args.seed)
-    except ValueError as exc:
-        parser.error(str(exc))
     console.print(
-        f"[dim]{spec.name}:[/] {len(frame)} molecules, {args.cv_split} folds {np.bincount(folds).tolist()}, "
-        f"targets {', '.join(spec.shorthand(t) for t in targets)}"
+        f"[dim]{name}:[/] {len(frame)} molecules, {cv_split} folds {np.bincount(folds).tolist()}, "
+        f"targets {', '.join(shorthand(t) for t in labelled)}"
     )
 
     # The stratification scale is fixed to ECFP4/Tanimoto whatever is being retrieved in.
     smiles = frame["SMILES"].to_list()
     universe = sorted(set(smiles))
     rows = np.array([{s: i for i, s in enumerate(universe)}[s] for s in smiles])
-    stratum_options = NNOptions(space=_STRATUM_SPACE, identity=args.identity)
-    matrix, _ = similarity_matrix(universe, stratum_options, args.cache_dir)
-    near = _max_similarity(matrix, rows, folds, identity_keys(universe, args.identity), stratum_options)
+    stratum_options = NNOptions(space=_STRATUM_SPACE, identity=identity)
+    matrix, _ = similarity_matrix(universe, stratum_options, cache_dir)
+    near = _max_similarity(matrix, rows, folds, identity_keys(universe, identity), stratum_options)
     del matrix
     console.print(
         f"[dim]ECFP4 nearest-neighbour similarity:[/] median {np.median(near):.3f}, "
-        f"{int((near >= args.stratum).sum())}/{len(frame)} rows >= {args.stratum}"
+        f"{int((near >= stratum).sum())}/{len(frame)} rows >= {stratum}"
     )
 
     results: dict[str, list[dict]] = {}
-    for space in args.spaces:
-        options = NNOptions(space=space, identity=args.identity)
+    for space in spaces or _DEFAULT_SPACES:
+        options = NNOptions(space=space, identity=identity)
         try:
-            results[space] = transfer_scores(
-                frame, targets, folds, options, args.cache_dir, args.k, args.stratum, near,
-            )
+            results[space] = transfer_scores(frame, labelled, folds, options, cache_dir, k, stratum, near)
         except Exception as exc:  # one space that will not build must not lose the others
             print(f"[{space}] failed: {type(exc).__name__}: {exc}", file=sys.stderr)
     if not results:
-        parser.error("no similarity space could be built")
+        console.print("[dim]read-across:[/] no similarity space could be built -- skipped")
+        return False
 
     console.print(_table("1-NN transferred-label Spearman (higher = more read-across signal)",
-                         "rho", results, spec.shorthand))
-    console.print(_table(f"Local label coherence at k={args.k} (1.0 = neighbours no better than random)",
-                         "coherence", results, spec.shorthand))
-    console.print(_table(f"Spearman within the ECFP4 >= {args.stratum} stratum (where analogue expansions sit)",
-                         "rho_near", results, spec.shorthand))
-    counts = ", ".join(f"{spec.shorthand(r['target'])} {r['n']} ({r['n_near']} near)"
+                         "rho", results, shorthand))
+    console.print(_table(f"Local label coherence at k={k} (1.0 = neighbours no better than random)",
+                         "coherence", results, shorthand))
+    console.print(_table(f"Spearman within the ECFP4 >= {stratum} stratum (where analogue expansions sit)",
+                         "rho_near", results, shorthand))
+    counts = ", ".join(f"{shorthand(r['target'])} {r['n']} ({r['n_near']} near)"
                        for r in next(iter(results.values())))
     console.print(f"[dim]scored rows:[/] {counts}")
-
-
-if __name__ == "__main__":
-    main()
+    return True

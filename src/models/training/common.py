@@ -1,6 +1,6 @@
 """Data handling shared by every training backend.
 
-Datasets are chosen with `--datasets NAME[:TARGET,TARGET]` and merged at run time into
+Datasets are chosen with `--datasets NAME` or `--datasets NAME:TARGET,TARGET` and merged at run time into
 one wide table with a head per source x target. The `challenge` data is always
 loaded (it supplies the four scored heads and the pinned split) but is trained on only when listed.
 """
@@ -31,7 +31,7 @@ def add_common_arguments(parser: argparse.ArgumentParser) -> None:
         nargs="+",
         action="append",
         default=None,
-        metavar="NAME[:TARGET,TARGET]",
+        metavar="NAME:TARGET,TARGET",
         help="One dataset config; repeat --datasets for several. Only the datasets you list are trained on: names are those of --list-datasets, so --datasets challenge pubchem:CYP1A2 trains on both and --datasets pubchem:CYP1A2 on the "
         "auxiliary data alone (the challenge heads are then scored with the same-target auxiliary head). Heads are "
         "named {target}-{source}, e.g. bindingdb:CYP2D6,CYP1A2 tdi. Every config is trained once per seed.",
@@ -44,7 +44,8 @@ def add_common_arguments(parser: argparse.ArgumentParser) -> None:
         choices=["scaffold", "butina", "random", "blind_histogram"],
         help="How to hold out val/test. 'scaffold' is the pinned default every recorded result "
         "uses; 'blind_histogram' instead makes the held-out slices match the blind set's similarity distribution "
-        "(see data_tools.split_column), which scores about 0.013 lower and is not comparable to it.",
+        "(see data_tools.split_column), which is not comparable to it. How far it shifts a fine-tuned model "
+        "has not been measured.",
     )
     parser.add_argument("--split-seed", type=int, default=0, help="Seed for the merged table's split (default: 0)")
     standardization.add_argument(parser)

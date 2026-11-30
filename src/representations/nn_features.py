@@ -23,7 +23,7 @@ The retrieval space is `space`, which names any registered unsupervised input, w
 Tanimoto for binary fingerprints and cosine over z-scored columns for everything else.
 It defaults to `rdkit`, not the ECFP4 the original used.
 
-That default comes from `neighbour-transfer`, which on the CYP direct-inhibition
+That default comes from the read-across tables of `data explore`, which on the CYP direct-inhibition
 training set puts a 1-NN transferred label at 0.258 rank correlation with the truth under
 RDKit descriptor cosine against 0.081 under ECFP4/Tanimoto, negative on one isoform.
 
@@ -42,7 +42,7 @@ all. Treat both the null and the `rdkit` default as findings about one dataset.
 Note what that does to the diagnostic: ECFP4 had the *worst* transfer correlation and the
 *best* ablation, RDKit the reverse. A high transfer rho in a space whose axes the base
 model already consumes does not survive being handed back to that model, so
-`neighbour-transfer` is a cheap way to rule a space out, not a way to rule one in. Ablate
+the read-across table is a cheap way to rule a space out, not a way to rule one in. Ablate
 before believing anything here, on any dataset.
 
 Leakage control, in three layers:

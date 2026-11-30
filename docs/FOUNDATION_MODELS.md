@@ -1,0 +1,134 @@
+# Foundation models
+
+*Draft.*
+
+`foundation-model` (short: `fm`) gathers everything about the foundation models in one place: what weights
+are on disk, what is embedded, what has been fine-tuned, and how to train more.
+
+## Inventory and embedding
+
+```bash
+fm avail                                   # every model: pretrained weights on disk (size), train+test embedding coverage, fine-tunes (count, size)
+fm finetunes                               # fine-tuned weights on this machine: alias, size, train+test embedding coverage, path
+fm finetunes --models unimol chemeleon     # only these models' fine-tunes
+fm embed                                   # embed train+test with every pretrained encoder and every fine-tune
+fm embed --model unimol                    # Uni-Mol's pretrained encoder and every Uni-Mol fine-tune
+fm embed --model unimol --only pretrained  # just the pretrained encoder (--only finetuned: just the fine-tunes)
+fm embed --model challenge_0 --dataset tdc_hlm   # one fine-tune (by alias), on another dataset
+fm train --model chemeleon --datasets challenge  # see Training, below
+```
+
+The models are `chemprop` (no pretrained weights), `chemeleon`, `unimol`, `atom_jepa`, `atom_jepa_bio` and
+`monroe` (embedding only, no fine-tuning). Fine-tunes are found in the `fm train` run folders
+(`results/runs/<id>__train__model=<model>_.../`) and in the older per-model homes (`results/chemprop/`,
+`results/unimol/`, ...). Each gets an alias saved in `foundation-path-alias.csv`, usable as `chemprop[ALIAS]`,
+`unimol[ALIAS]` or `atom_jepa[ALIAS]` wherever an input is accepted. When the terminal is too narrow for the weights
+path, `fm finetunes` leaves it out and the alias stands in for it (`--paths` always shows it, `--no-paths` never does).
+`fm embed --dataset` takes dataset names, aliases or CSV paths (default: the challenge train and test sets) and only
+computes molecules that are not cached yet. On SCC, `scripts/foundation_representations.qsub` runs `fm embed` with
+any arguments you pass it.
+
+## Training
+
+`foundation-model train` (or `fm train`) trains any supported model on exactly the datasets you list.
+Pick the model with `--model`:
+
+| `--model` | What it trains |
+|---|---|
+| `chemprop` | Chemprop D-MPNN from scratch |
+| `chemeleon` | Chemprop started from the CheMeleon foundation weights |
+| `unimol` | Uni-Mol fine-tuned (needs `unimol_tools`; uses the GPU if available, `--cpu` to force CPU) |
+| `atom_jepa` | Atom-JEPA `molecules` encoder fine-tuned with an MLP head (needs `atom-jepa`; GPU recommended) |
+| `atom_jepa_bio` | same, started from the Atom-JEPA-Bio encoder (`molecules` continued on PCBA bioassays) |
+
+```bash
+fm train --list-datasets                     # selectable sources
+fm train --model chemprop --datasets challenge tdc_hlm pubchem:CYP1A2 bindingdb:CYP1A2,CYP2C8 --loss-function mae
+fm train --model chemeleon --datasets challenge pubchem:CYP1A2
+fm train --model unimol --datasets challenge pubchem:CYP1A2 --learning-rate 2e-4
+# configs x learning rates x seeds: repeat --datasets, add --n-seeds N (or --seeds 0 1 2) and, for unimol, several
+# --learning-rate values; one model per combination
+fm train --model unimol --n-seeds 3 --learning-rate 1e-2 1e-3 1e-4 \
+    --datasets challenge \
+    --datasets challenge pubchem:CYP1A2 bindingdb:CYP2C8 \
+    --datasets pubchem:CYP1A2 bindingdb:CYP2C8
+# pretrain on stability, then train on the ADMET data plus auxiliary heads (chemprop/chemeleon)
+fm train --model chemprop --stage tdc_hlm tdc_rlm --stage challenge pubchem:CYP1A2
+# same thing, with per-stage settings and an encoder-size sweep
+fm train --model chemprop --pretrain tdc_hlm --finetune challenge pubchem:CYP1A2 \
+    --stage-epochs 30 50 --stage-freeze-epochs 0 5 --stage-lr-warmup-shape linear cosine \
+    --stage-loss mae huber --huber-delta 0.5 --hidden-dims 300 600 --mpn-dropouts 0 0.1
+```
+
+`--datasets` takes any name from `fm train --list-datasets` (`challenge`, `pubchem`,
+`bindingdb`, `tdi`, `tdc_hlm`, ...), as a bare `NAME` or `NAME:TARGET,TARGET`; heads are named
+`{target}-{source}`. Only what you list is trained on: `--datasets challenge` is the
+challenge labels alone, `--datasets challenge pubchem` is both, and `--datasets pubchem`
+is the auxiliary data alone. Each head keeps its own scale and missing labels are masked in
+the loss.
+
+### The challenge data, and what it is doing there
+
+It is always loaded, and listing it is what decides whether it trains:
+
+- **`--datasets challenge ...`** — the challenge labels train.
+- **auxiliary only** — no challenge head is built, so no challenge label ever reaches the model. Each
+  scored target is instead graded by the same-target auxiliary head (`scoring CYP1A2-Direct with
+  CYP1A2-PubChem`), which is a ranking signal on another assay's scale, not a comparable score.
+
+It is loaded either way for the split and the grade. The rule is one line:
+
+> A molecule with a challenge label can be held out. A molecule without one always trains.
+
+So auxiliary-only molecules train, challenge molecules are split (scaffold by default, ~80/10/10), and
+a molecule in both is one row that follows the challenge side. Held out means held out: a val molecule's
+auxiliary label does not train either. Molecules in the blind set are dropped.
+
+With several runs, outputs go to
+`<output-dir>/<config>/seed<N>` (default `results/chemprop/`, `results/chemprop/chemeleon/`, `results/unimol/`, `results/atom_jepa/` or `results/atom_jepa_bio/`). Shared flags:
+`--target-columns`, `--split-strategy`, `--split-seed`, `--epochs`, `--seed`,
+`--output-dir`.
+
+`atom_jepa` and `atom_jepa_bio` early-stop whichever datasets are listed: the labelled training
+molecules are split by scaffold into a fit set and a holdout (`--holdout-frac`, default 0.1),
+training stops after `--patience` epochs (default 5) without a better holdout masked MAE, and the best
+epoch's weights are kept. The pinned challenge val split is only scored, never used to pick the epoch.
+Other flags: `--learning-rate` (swept like seeds), `--head-lr-mult`, `--batch-size`, `--workers`
+(conformer generation). Each run writes `encoder.pt` (an `atom_jepa[...]` / `atom_jepa_bio[...]` input)
+and `head.pt` under `<config>/lr_<lr>_seed_<N>/`.
+
+Chemprop training options (`src/models/chemprop_ext.py` patches them into
+`chemprop train`; `fm train` runs chemprop through it):
+
+| Flag | Effect |
+|---|---|
+| `--pretrain A B [--pretrain C] --finetune X Y` | Pretrain stages, then the evaluated final stage (shorthand for repeated `--stage`) |
+| `--stage-epochs`, `--stage-warmup-epochs`, `--stage-max-lr`, `--stage-lr-warmup-shape`, `--stage-lr-decay`, `--stage-freeze-epochs`, `--stage-loss` | Per-stage values, one per stage or one for all |
+| `--loss-function huber --huber-delta D` | Huber loss; `D` in pIC50 units |
+| `--label-noise S`, `--label-shrink A` | Training-only target smoothing: Gaussian jitter, or pull toward the batch mean per head |
+| `--lr-warmup-shape linear\|cosine\|exp\|none`, `--lr-decay exp\|cosine\|linear\|constant` | Learning-rate schedule shape (chemprop's `--warmup-epochs`, `--init-lr`, `--max-lr`, `--final-lr` still apply) |
+| `--freeze-epochs N` | Keep the message-passing encoder frozen for the first `N` epochs |
+| `--mpn-dropout P`, `--ffn-dropout P` | Dropout in message passing / the prediction head separately |
+| `--hidden-dims`, `--depths`, `--mpn-dropouts` | Encoder-size sweep: every combination trains, times seeds. Later stages inherit the first stage's encoder size |
+
+Checkpoints trained with Huber need `models.chemprop_losses` importable to load.
+Censored losses (`--loss-function bounded-mse`) need `<`/`>` in the label CSV;
+none of our datasets carry that yet.
+
+`--split-strategy` defaults to `scaffold`, the pinned split every recorded result
+is reported against. `blind_histogram` instead makes the held-out slices match the
+blind set's nearest-neighbour similarity distribution — 75% novel scaffolds rather
+than 100% — which is **not** comparable to the pinned numbers. It is a diagnostic for how much the
+pinned split understates performance, not a reporting axis. Its effect here has not been measured:
+the shift it causes was measured with `evaluate-models` on feature models, and nothing says a
+fine-tuned encoder moves by the same amount.
+
+Chemprop-based models pass unknown flags (`--batch-size`, `--accelerator`,
+`--task-weights`, ...) through to `chemprop train`. `--input NAME [NAME ...]` adds
+any registered representation (see [MODELS_AND_DESCRIPTORS.md](MODELS_AND_DESCRIPTORS.md)) as extra molecule features for
+every stage: it is computed per molecule, cached in `data/features/`, and passed to
+chemprop as `--descriptors-path` (non-finite values become 0 with a warning; chemprop
+scales them by default, `--no-descriptor-scaling` turns that off). To train on a ready table
+instead, `--data-path <table.csv> --target-columns <heads>`.
+On SCC, `scripts/train_model.qsub` forwards its arguments to `foundation-model train`. To add a
+model, write a `Backend` in `src/models/training/` and register it in `BACKENDS`.

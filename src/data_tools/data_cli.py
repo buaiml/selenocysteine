@@ -17,6 +17,10 @@ from data_tools.datasets import Dataset, registry
 from data_tools.paths import DATA_DIR, FEATURE_DIR
 from models.run_log import clean_interrupt
 
+# Kept here rather than imported, because `neighbour_transfer` pulls in scipy and the representation
+# registry and `data list` must not pay for them; `neighbour_transfer._DEFAULT_SPACES` is the same tuple.
+DEFAULT_SPACES = ["rdkit", "morgan", "maccs", "avalon"]
+
 console = Console()
 
 
@@ -211,6 +215,19 @@ def _run(argv: list[str] | None) -> None:
     explore.add_argument("--feature-dir", type=Path, default=FEATURE_DIR, help="Directory holding the shared feature cache (default: FEATURE_FOLDER, else <data>/features)")
     explore.add_argument("--seed", type=int, default=0, help="Seed for sampling (default: 0)")
     explore.add_argument("--out", help="Figure path (default: reports/<dataset>_clusters.png)")
+    # Read-across: does a neighbour's label predict this molecule's, and in which space? Labels only.
+    explore.add_argument("--spaces", nargs="+", default=DEFAULT_SPACES, metavar="NAME",
+                         help=f"Similarity spaces the read-across tables retrieve in (default: {' '.join(DEFAULT_SPACES)})")
+    explore.add_argument("--nfolds", type=int, default=5, help="Read-across cross-validation folds (default: 5)")
+    explore.add_argument("--cv-split", default="scaffold", choices=["random", "scaffold", "butina"],
+                         help="Read-across fold assignment (default: scaffold)")
+    explore.add_argument("--k", type=int, default=5, help="Neighbours behind the label-coherence ratio (default: 5)")
+    explore.add_argument("--identity", default="block", choices=["none", "inchikey", "block"],
+                         help="Structure-identity key blanked alongside the query (default: block)")
+    explore.add_argument("--stratum", type=float, default=0.5,
+                         help="ECFP4-Tanimoto nearest-neighbour similarity defining the analogue-rich stratum (default: 0.5)")
+    explore.add_argument("--no-read-across", action="store_true",
+                         help="Cluster only: skip the transferred-label tables")
     explore.set_defaults(run=lambda args, _datasets: _explore_cmd(args))
 
     compare = commands.add_parser("compare", help="Measure overlap, separability, distance and label shift between two datasets")
