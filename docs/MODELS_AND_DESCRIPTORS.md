@@ -5,7 +5,9 @@
 ## Representations
 
 `evaluate-models` takes `--input` with one or more of the names below; several names are hstacked into one
-feature matrix. Features are cached per representation in `<FEATURE_FOLDER>/{name}.npy`, keyed on the
+feature matrix. A few inputs take options in brackets — `nn_features[space=rdkit,k=10]` and the weights
+specs `chemprop[ALIAS]`, `unimol[/path/model_0.pth]` — and models take their hyperparameters the same way
+(`xgboost[max_depth=8]`); see [EVALUATE_MODELS.md](EVALUATE_MODELS.md#hyperparameters). Features are cached per representation in `<FEATURE_FOLDER>/{name}.npy`, keyed on the
 standardized SMILES, so each molecule is featurized once across every split and seed. To add one, subclass
 `Representation` in `src/representations/` and append it to `INPUT_REGISTRY` in `src/data_tools/inputs.py`.
 
@@ -156,7 +158,9 @@ what is cached and how complete each one is.
 
 
 Registered models accept precomputed feature matrices through `fit(X, y)` and
-`predict(X)`. The evaluator applies `models.utils.drop_nan_rows` before fitting
+`predict(X)`. Each takes hyperparameters inline — `--models xgboost[max_depth=8,learning_rate=0.03]`,
+or `xgboost(max_depth=8)` if the shell is quoted — and the per-model arguments are tabled below; the
+syntax and its rules are in [EVALUATE_MODELS.md](EVALUATE_MODELS.md#hyperparameters). The evaluator applies `models.utils.drop_nan_rows` before fitting
 and scoring. The three ensemble wrappers do not add filtering, feature generation,
 scaling or PCA. Select models with `evaluate-models --models <name> ...`.
 
@@ -179,6 +183,26 @@ XGBoost uses `objective=reg:squarederror`, `booster=gbtree`, `tree_method=hist`,
 Constructors expose tree count, complexity controls, seed and worker count;
 the boosting wrappers also expose learning rate. The evaluator uses constructor
 defaults. These are baseline settings, not tuned CYP results.
+
+### What each model takes
+
+The **tunable** column is the model's `search_space`: those arguments are type-checked and range-checked
+against it, and a categorical one is rejected outright if it is not a listed choice. The ranges say where
+a search would look — a value handed over by name may sit outside them. The **other** column is everything
+else the constructor accepts (seeds, devices, worker counts); those are read as Python literals.
+
+| Model | Tunable (search range) | Other arguments |
+|---|---|---|
+| `decision_tree` | `max_depth` 2–20 or `None`, `min_samples_split` 2–40, `min_samples_leaf` 1–40, `criterion` `squared_error\|friedman_mse\|absolute_error\|poisson` | `random_state` |
+| `ridge` | `alpha` 1e-3–1e3, `loss` `squared\|epsilon_insensitive\|squared_epsilon_insensitive\|huber` (`hinge` and `squared_hinge` accepted as spellings), `epsilon` 0–0.5, `huber_delta` 1–3 | `max_iter` |
+| `random_forest` | `n_estimators` 100–1000, `max_depth` 4–40 or `None`, `min_samples_leaf` 1–20, `max_features` 0.05–1.0, `criterion` as above | `random_state`, `n_jobs` |
+| `lightgbm` | `n_estimators` 100–2000, `learning_rate` 0.01–0.3, `num_leaves` 8–256, `min_child_samples` 5–100, `subsample` 0.5–1.0, `colsample_bytree` 0.2–1.0, `reg_lambda` 1e-3–10, `objective` `regression\|regression_l1\|huber\|fair`, `alpha` 0.5–2.0 | `max_depth`, `random_state`, `n_jobs`, `device` |
+| `xgboost` | `n_estimators` 100–2000, `learning_rate` 0.01–0.3, `max_depth` 2–12, `min_child_weight` 1–20, `subsample` 0.5–1.0, `colsample_bytree` 0.2–1.0, `reg_lambda` 1e-3–10, `objective` `reg:squarederror\|reg:absoluteerror\|reg:pseudohubererror`, `huber_slope` 0.5–2.0 | `random_state`, `n_jobs`, `device` |
+| `knn` | `n_neighbors` 1–50, `weights` `distance\|uniform`, `metric` `jaccard\|euclidean\|manhattan\|cosine\|minkowski` (`tanimoto` is `jaccard`, `auto` picks by matrix), `p` 1–3 | `n_jobs` |
+| `tabpfn` | `n_estimators` 4–32 or `auto`, `softmax_temperature` 0.5–1.0 or `auto` | `ignore_pretraining_limits`, `device`, `model_path`, `random_state`, `pca` |
+
+`alpha` means two different things: LightGBM's huber/fair width, and Ridge's L2 strength. `knn` has no
+`random_state`, so `--nseeds` fits it once.
 
 TabPFN does no gradient training: `fit` stores the training rows and the
 transformer conditions on them at predict time. Its constructor exposes

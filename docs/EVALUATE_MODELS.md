@@ -27,6 +27,48 @@ name that matches nothing is refused with the valid choices listed. One model is
 narrowing is a compute lever as well as a reporting one.
 
 
+## Hyperparameters
+
+A model name carries its own arguments: `name[key=value, ...]`, or `name(key=value, ...)` where the shell
+is quoted. Square brackets exist because parentheses need quoting and brackets do not.
+
+```bash
+evaluate-models --models xgboost[max_depth=8,learning_rate=0.03]
+evaluate-models --models "ridge(alpha=10, loss=huber)" lightgbm[num_leaves=64]
+evaluate-models --models knn[metric=tanimoto,n_neighbors=5] --input morgan
+evaluate-models --models tabpfn[pca=None,device=cpu]
+```
+
+Inputs use the same shape where they take options at all: `nn_features[space=rdkit,k=10,power=2]`, and
+the weights specs `chemprop[ALIAS]`, `unimol[/path/model_0.pth]`, `atom_jepa[/path/encoder.pt]`.
+
+What the parser does with a value (`models/hyperparams.py`):
+
+- **A tunable argument is coerced through the model's `search_space`.** An `Int` refuses `max_depth=3.5`,
+  a `Float` takes anything numeric, and a `Categorical` refuses a value that is not one of its choices and
+  says which they are. Some parameters also accept a named special — `max_depth=None`,
+  `n_estimators=auto` — and some accept extra spellings: `ridge[loss=hinge]` is
+  `epsilon_insensitive`, `knn[metric=tanimoto]` is `jaccard`.
+- **Any other constructor argument** (`random_state`, `device`, `n_jobs`, `model_path`, `pca`) is read as
+  a Python literal, falling back to the string: `pca=None` is `None`, `device=cpu` stays `"cpu"`.
+- **An argument the constructor does not take is an error** naming the argument and listing what is
+  accepted, rather than being silently dropped.
+
+The search ranges are where a search would look, not a fence: a value given by name may sit outside them.
+Choices are strict either way. Per-model arguments and their ranges are tabled in
+[MODELS_AND_DESCRIPTORS.md](MODELS_AND_DESCRIPTORS.md#what-each-model-takes).
+
+A model named with arguments reports under a name that carries them — `ridge(alpha=10, loss=huber)` — in
+the result tables and the exported CSVs (the run folder keeps the string as you typed it), so two settings
+of one model can sit in the same run and stay distinguishable:
+
+```bash
+evaluate-models --models xgboost xgboost[max_depth=3] xgboost[max_depth=12] --input rdkit --nfolds 5
+```
+
+Arguments the evaluator sets itself still win: `--nseeds` overrides `random_state` per seed, so seeding is
+a property of the run rather than of the name.
+
 ## Scoring a released test set
 
 `--unblinded` adds a second table: every fitted model predicts the test molecules
