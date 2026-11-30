@@ -13,6 +13,7 @@ import pytest
 from polars.testing import assert_frame_equal
 
 from data_tools.datasets import challenge
+import models
 import models.oof as oof
 from models.oof import (
     _file_sha256,
@@ -68,7 +69,7 @@ def test_oof_checkpoint_resume(tmp_path, monkeypatch, loader_tables, change):
         def predict(self, X):
             return np.ones(len(X), dtype=np.float64)
 
-    monkeypatch.setitem(oof.REGISTRY, "fake_checkpoint_model", FakeModel)
+    monkeypatch.setitem(models.REGISTRY, "fake_checkpoint_model", FakeModel)
     monkeypatch.setattr(
         oof, "featurize",
         lambda df, input_names, cache_dir: np.ones((df.height, 2)),
@@ -1181,7 +1182,7 @@ def test_generate_fold_predictions_valid_inputs(
         def predict(self, X):
             return X[:, 0] # Return the fake SMILES-length feature.
 
-    monkeypatch.setitem(oof.REGISTRY, "fake_model", FakeModel)
+    monkeypatch.setitem(models.REGISTRY, "fake_model", FakeModel)
 
     result = _generate_fold_predictions(
         train_df=train_df,
@@ -1272,7 +1273,7 @@ def test_generate_fold_predictions_omits_missing_heldout_labels(
         def predict(self, X):
             return X[:, 0] # Return the fake SMILES-length feature.
 
-    monkeypatch.setitem(oof.REGISTRY, "fake_model", FakeModel)
+    monkeypatch.setitem(models.REGISTRY, "fake_model", FakeModel)
 
     result = _generate_fold_predictions(
         train_df=train_df,
@@ -1366,7 +1367,7 @@ def test_generate_fold_predictions_excludes_missing_training_labels(
         def predict(self, X):
             return X[:, 0] # Return the fake SMILES-length feature.
 
-    monkeypatch.setitem(oof.REGISTRY, "fake_model", FakeModel)
+    monkeypatch.setitem(models.REGISTRY, "fake_model", FakeModel)
 
     result = _generate_fold_predictions(
         train_df=train_df,
@@ -1458,7 +1459,7 @@ def test_generate_fold_predictions_rejects_train_heldout_overlap(
         def predict(self, X):
             return X[:, 0] # Return the fake SMILES-length feature.
 
-    monkeypatch.setitem(oof.REGISTRY, "fake_model", FakeModel)
+    monkeypatch.setitem(models.REGISTRY, "fake_model", FakeModel)
 
     with pytest.raises(ValueError, match="Training and held-out molecules overlap"):
         _generate_fold_predictions(
@@ -1525,7 +1526,7 @@ def test_generate_fold_predictions_rejects_nonfinite_heldout_features(
         def predict(self, X):
             return X[:, 0] # Return the fake SMILES-length feature.
 
-    monkeypatch.setitem(oof.REGISTRY, "fake_model", FakeModel)
+    monkeypatch.setitem(models.REGISTRY, "fake_model", FakeModel)
 
     with pytest.raises(ValueError, match="Non-finite held-out features"):
         _generate_fold_predictions(
@@ -1583,7 +1584,7 @@ def test_generate_fold_predictions_rejects_invalid_prediction_shape(
         def predict(self, X):
             return bad_output
 
-    monkeypatch.setitem(oof.REGISTRY, "fake_model", FakeModel)
+    monkeypatch.setitem(models.REGISTRY, "fake_model", FakeModel)
 
     with pytest.raises(ValueError, match="must be one-dimensional"):
         _generate_fold_predictions(
@@ -1641,7 +1642,7 @@ def test_generate_fold_predictions_rejects_wrong_prediction_count(
         def predict(self, X):
             return bad_output
 
-    monkeypatch.setitem(oof.REGISTRY, "fake_model", FakeModel)
+    monkeypatch.setitem(models.REGISTRY, "fake_model", FakeModel)
 
     with pytest.raises(ValueError, match="Prediction count does not match held-out rows"):
         _generate_fold_predictions(
@@ -1702,7 +1703,7 @@ def test_generate_fold_predictions_rejects_nonfinite_predictions(
         def predict(self, X):
             return np.array([4.0, bad_value], dtype=np.float64)
 
-    monkeypatch.setitem(oof.REGISTRY, "fake_model", FakeModel)
+    monkeypatch.setitem(models.REGISTRY, "fake_model", FakeModel)
 
     with pytest.raises(ValueError, match="contain non-finite values"):
         _generate_fold_predictions(
@@ -2096,7 +2097,7 @@ def test_cli_rejects_unknown_model_or_feature(
     assert exc.value.code == 2
     error = capsys.readouterr().err
     if bad_option == "--model-name":
-        assert "argument --model-name: invalid choice" in error
+        assert "argument --model-name: Unknown model" in error
     else:
         assert "--input-names: unknown input(s)" in error
     assert calls == []
