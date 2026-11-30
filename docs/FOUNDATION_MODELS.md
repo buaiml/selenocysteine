@@ -64,12 +64,36 @@ fm train --model chemprop --pretrain tdc_hlm --finetune challenge pubchem:CYP1A2
 `bindingdb`, `tdi`, `tdc_hlm`, ...), as a bare `NAME` or `NAME:TARGET,TARGET`; heads are named
 `{target}-{source}`. Only what you list is trained on: `--datasets challenge` is the
 challenge labels alone, `--datasets challenge pubchem` is both, and `--datasets pubchem`
-is the auxiliary data alone. The challenge data is still loaded in every case,
-since it provides the pinned train/val split and the validation molecules; with
-no `challenge` in the config its labels are just not trained on. For `unimol`, each
-challenge head is then scored with the same-target auxiliary head, so that RMSE carries a
-cross-assay calibration offset. Each head keeps its own scale and missing labels
-are masked in the loss. With several runs, outputs go to
+is the auxiliary data alone. Each head keeps its own scale and missing labels are masked in
+the loss.
+
+### What "the challenge data is still loaded" means
+
+The scored dataset's table is read on every run (`merge_stage` always merges it in), because it is what
+supplies the molecule rows, the pinned `train`/`val` split column, and the scored label columns the run is
+graded against. Loading is not training. Which labels enter the loss is decided separately, by whether
+`challenge` is in the config:
+
+| `--datasets` | Heads built and trained | Where the gradient comes from | How the scored targets are graded |
+|---|---|---|---|
+| `challenge ...` | the scored heads, plus any auxiliary ones listed | challenge labels and auxiliary labels | each scored head scores itself |
+| auxiliary only (`pubchem:CYP1A2`) | auxiliary heads only — **no scored head exists**, not even a final layer | auxiliary labels only | each scored head is scored by the same-target auxiliary head, printed as `scoring CYP1A2-Direct with CYP1A2-PubChem` |
+
+So with no `challenge` in the config, no challenge label is ever differentiated through: there is no
+output unit for it to attach to. `--target-columns` naming a scored head in that case is an error
+(`--target-columns lists challenge heads but the config does not include challenge`), and a config that
+selects nothing at all is refused rather than silently trained on the challenge.
+
+The challenge labels are still *read* after training, on the pinned val split, to score the run — the
+usual use of a validation label. Two consequences worth stating plainly:
+
+- Grading a scored target by an auxiliary head compares predictions made on one assay's scale against
+  another assay's labels, so that RMSE carries a cross-assay calibration offset and is a ranking signal,
+  not a number comparable with a run that trained the scored head.
+- A challenge *molecule* can still appear in the training rows of an auxiliary-only run, when that same
+  molecule also carries an auxiliary label: training rows are the pinned-train molecules with at least one
+  **selected** label. Its challenge label is not what the model sees; the other assay's measurement of it
+  is. Nothing from the pinned val split trains in either case. With several runs, outputs go to
 `<output-dir>/<config>/seed<N>` (default `results/chemprop/`, `results/chemprop/chemeleon/`, `results/unimol/`, `results/atom_jepa/` or `results/atom_jepa_bio/`). Shared flags:
 `--target-columns`, `--split-strategy`, `--split-seed`, `--epochs`, `--seed`,
 `--output-dir`.
