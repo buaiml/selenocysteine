@@ -1414,13 +1414,16 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, run_dir: Pat
             # Each reduction is its own input, labelled "<inputs> :: <spec>", scored and ensembled alongside the rest.
             input_label = base_label if reduction is None else f"{base_label} :: {reduction}"
             train_features, val_features, blind_features = base_train, base_val, base_blind
-            if reduction is None and base_train.shape[1] > _TABPFN_WIDE and any(c.cls.name == "tabpfn" for c in model_classes):
-                print(
-                    f"WARNING: tabpfn gets {base_train.shape[1]} features from {base_label} and no --dimred is set; "
-                    f"it no longer reduces them itself (it used PCA to {_TABPFN_WIDE}). "
-                    f"Pass --dimred pca[{_TABPFN_WIDE}] to match earlier runs",
-                    file=sys.stderr,
-                )
+            if reduction is None and base_train.shape[1] > _TABPFN_WIDE:
+                for spec in (c for c in model_classes if c.cls.name == "tabpfn"):
+                    width = spec.params.get("pca", _TABPFN_WIDE)
+                    if width is not None:
+                        print(
+                            f"NOTE: {spec.name} gets {base_train.shape[1]} features from {base_label} and no --dimred "
+                            f"is set, so it reduces them to {width} itself with PCA. Pass --dimred to choose another "
+                            f"reduction, or tabpfn[pca=None] to feed it every feature",
+                            file=sys.stderr,
+                        )
             if reduction is not None and not reduction.supervised:
                 # Unsupervised: fit once on every train-split row, shared by all targets.
                 reducer = dimred.fit(reduction, train_features, cache_dir=dimred_dir)
