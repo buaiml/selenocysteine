@@ -387,9 +387,9 @@ Censored losses (`--loss-function bounded-mse`) need `<`/`>` in the label CSV;
 none of our datasets carry that yet.
 
 `--split-strategy` defaults to `scaffold`, the pinned split every recorded result
-is reported against. `blind_matched` instead makes the held-out slices imitate the
-blind set's regime — 75% novel scaffolds rather than 100% — which scores about
-0.013 lower and is **not** comparable to the pinned numbers. It is a diagnostic for
+is reported against. `blind_histogram` instead makes the held-out slices match the
+blind set's nearest-neighbour similarity distribution — 75% novel scaffolds rather
+than 100% — which scores lower and is **not** comparable to the pinned numbers. It is a diagnostic for
 how much the pinned split understates performance, not a reporting axis. In the
 three-model comparison that produced the 0.013 figure (average shift -0.0134, range
 -0.0095 to -0.0204) the model ranking did not change.
@@ -555,7 +555,7 @@ smiles,target,model,input,split,seed,y_true,y_pred
 column name and `model` is its registry name. Combined inputs use their ordered
 names joined with ` + ` (for example, `count_morgan + rdkit`); `--input all`
 produces separate groups. `split` records the executed strategy (`random`,
-`scaffold`, `butina`, or `blind_matched`), and `seed` is the **split seed only**. This evaluator
+`scaffold`, `butina`, `blind_histogram`, or `analog_series`), and `seed` is the **split seed only**. This evaluator
 does not use the pinned split column. With `--nseeds 1` models keep their own
 default seeds; with `--nseeds N` they are seeded `--seed` to `--seed + N - 1`, but
 the CSV still records only `--seed`. Record the command alongside exports, including
@@ -655,9 +655,11 @@ costs nothing, but the package must be installed to construct it. It runs with i
 ## Splits
 
 `data_tools.load.load_data` supports `random`, `scaffold` (Bemis-Murcko),
-`butina` (Tanimoto cluster) and `blind_matched` train/val splits; `evaluate-models`
-exposes them as `--split` and `--seed`. `blind_matched` makes the validation slice
-imitate `data/test.csv` (see Training) and needs that file present.
+`butina` (Tanimoto cluster), `blind_histogram` and `analog_series` train/val splits;
+`evaluate-models` exposes them as `--split` and `--seed`. `blind_histogram` makes the
+validation slice match the nearest-neighbour similarity distribution of `data/test.csv`;
+`analog_series` holds out analogues of the most potent compounds while keeping those
+parents in train, reproducing how the blind set was built. Both need that file present.
 
 ## Ensembling
 

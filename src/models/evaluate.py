@@ -866,10 +866,12 @@ def main() -> None:
     parser.add_argument(
         "--split",
         default="scaffold",
-        choices=["random", "scaffold", "butina", "blind_matched"],
-        help="Train/val split strategy (default: scaffold). 'blind_matched' makes the validation slice "
-        "imitate data/test.csv (~75%% novel scaffolds instead of 100%%, closer to train); it scores "
-        "about 0.013 lower and is not comparable to scaffold results. Needs data/test.csv.",
+        choices=["random", "scaffold", "butina", "blind_histogram", "analog_series"],
+        help="Train/val split strategy (default: scaffold). 'blind_histogram' makes the validation slice "
+        "match the nearest-neighbour similarity distribution of data/test.csv (~75%% novel scaffolds "
+        "instead of 100%%, closer to train); it is not comparable to scaffold results. 'analog_series' "
+        "holds out analogues of the most potent compounds while keeping those parents in train, "
+        "reproducing how the blind set was built. Both need data/test.csv.",
     )
     parser.add_argument("--seed", type=int, default=42, help="Random seed for splitting")
     parser.add_argument(
@@ -923,7 +925,7 @@ def main() -> None:
         "--cv-split",
         default=None,
         choices=["random", "scaffold", "butina"],
-        help="Fold assignment strategy for --nfolds (default: same as --split, or scaffold when --split is blind_matched). "
+        help="Fold assignment strategy for --nfolds (default: same as --split, or scaffold when --split shapes only the held-out slice). "
         "Scaffold and Butina keep each group within one fold.",
     )
     parser.add_argument(
@@ -1093,8 +1095,10 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, run_dir: Pat
         parser.error(f"--nfolds must be >= 2, got {args.nfolds}")
     if args.nfolds is None and args.cv_split is not None:
         parser.error("--cv-split requires --nfolds")
-    # blind_matched shapes only the held-out slice; the CV folds inside train stay scaffold-grouped
-    args.cv_split = args.cv_split or ("scaffold" if args.split == "blind_matched" else args.split)
+    # These shape only the held-out slice; the CV folds inside train stay scaffold-grouped
+    args.cv_split = args.cv_split or (
+        "scaffold" if args.split in ("blind_histogram", "analog_series") else args.split
+    )
     if args.cv_filter is not None and "none" in args.cv_filter and len(args.cv_filter) > 1:
         parser.error("--cv-filter none cannot be combined with other filters")
     if args.cv_filter not in (None, ["none"]) and args.nfolds is None:
