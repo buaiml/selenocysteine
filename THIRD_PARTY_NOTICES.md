@@ -1,6 +1,6 @@
 # Third-party notices
 
-## Jackson Burns, CYP Challenge submission
+## Jackson Burns, OpenADMET CYP Inhibition Blind Challenge submission
 
 - Source: https://github.com/JacksonBurns/cyp-challenge (commit `4e06e9b72b5000ddedb299fb8c99481688d2e198`)
 - Used in: `src/representations/nn_features.py` (ported from `src/run_regression.py`, the
@@ -49,7 +49,7 @@ or source, so no license text is reproduced here. It was taken to be MIT-license
 of the brief that requested this port; that should be confirmed with the author before this
 code is redistributed.
 
-## Lizard Wizard Gizzard, CYP Challenge submission
+## Lizard Wizard Gizzard, OpenADMET CYP Inhibition Blind Challenge submission
 
 - Source: https://github.com/doctawho42/CYPChallenge (commit `bf018b8311c5e7804674384aa5cc16b6c93db94b`)
 - Used in: `src/representations/cyp_mech.py` (ported from `src/feats.py` and `src/pka.py`)
@@ -86,21 +86,21 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-## Atom-JEPA
-
-- Source: https://huggingface.co/atom-jepa/atom-jepa (code: https://github.com/khelverskovp/atom-jepa), license CC-BY-4.0
-- Used in: `src/representations/atom_jepa.py`
-- What was taken: the pretrained `molecules` and `bio` encoder weights, used as fixed feature extractors through the
-  `atom-jepa` package. Paper: "Atom-JEPA: Joint-Embedding Predictive Architecture for 3D Atomistic Systems" (arXiv 2610.08400).
-
-Note that the `atom-jepa` Python package itself (https://github.com/khelverskovp/atom-jepa) is MIT-licensed;
-CC-BY-4.0 covers the released weights.
-
 ## Pretrained model weights
 
 Each of these is a third-party pretrained checkpoint downloaded at runtime and used as a fixed feature
 extractor (and, for some, as the starting point for fine-tuning). No weights are redistributed by this
-repository; each is fetched from its author's release. Atom-JEPA is covered in its own section above.
+repository; each is fetched from its author's release.
+
+### Atom-JEPA
+
+- Source: https://huggingface.co/atom-jepa/atom-jepa (weights, CC-BY-4.0); code
+  https://github.com/khelverskovp/atom-jepa (the `atom-jepa` package itself is MIT)
+- Used in: `src/representations/atom_jepa.py`, and as a fine-tuning start point via
+  `fm train --model atom_jepa[_bio]` (`src/models/training/atom_jepa.py`)
+- What was taken: the pretrained `molecules` and `bio` encoder weights, used as fixed feature
+  extractors through the `atom-jepa` package. Paper: "Atom-JEPA: Joint-Embedding Predictive
+  Architecture for 3D Atomistic Systems" (arXiv:2610.08400).
 
 ### CheMeleon
 
@@ -116,7 +116,7 @@ repository; each is fetched from its author's release. Atom-JEPA is covered in i
   an all-NaN row, and the checkpoint is cached under `CHEMPROP_HOME`.
 
 This is a separate artifact from the `nn_features` port credited at the top of this file, which comes
-from the same author's CYP Challenge entry.
+from the same author's OpenADMET CYP Inhibition Blind Challenge entry.
 
 ### Monroe
 
@@ -188,13 +188,18 @@ extensions of the cited papers, not findings in them, and are labelled as such w
 ## Method ideas from other challenge submissions
 
 Taken from published method reports of other entrants, as ideas rather than code. No code was copied,
-so no license applies, but the ideas are theirs.
+so no license applies, but the ideas are theirs. All of the entrants below competed in the **OpenADMET
+CYP Inhibition Blind Challenge** (leaderboard Space `openadmet/cyp-challenge`), where their method
+reports were published; that is also the challenge the two ported submissions at the top of this file
+come from.
 
 - `src/data_tools/standardization.py`, `advanced` mode — the RDKit `Cleanup` → `FragmentParent` →
-  `Uncharger` standardization chain, from the method reports of **Preservea** and **OstarkovSN**.
+  `Uncharger` standardization chain, from the method reports of **Preservea** and **OstarkovSN**
+  (OpenADMET CYP Inhibition Blind Challenge entrants).
 - `src/data_tools/standardization.py`, `tautomer` mode — tautomer canonicalization before
   featurization, from the method reports of **elliotsmithlover3000**, **HBI** (used for blind-set
-  exclusion) and **Shorku** (lowest-energy form).
+  exclusion) and **Shorku** (lowest-energy form), all OpenADMET CYP Inhibition Blind Challenge
+  entrants.
 
 ## Libraries
 
