@@ -5,7 +5,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from data_tools.split_column import (
+from selenocysteine.data_tools.split_column import (
     assign_blindlike_splits,
     blindlike_targets,
 )
@@ -102,7 +102,7 @@ def test_unseen_scaffold_fraction_tracks_the_target(table):
 
 def test_a_seen_scaffold_leaves_a_sibling_in_train(table):
     """A held-out molecule only counts as 'seen' if its scaffold survives in train."""
-    from data_tools.split_column import _scaffold_of
+    from selenocysteine.data_tools.split_column import _scaffold_of
 
     splits, report = assign_blindlike_splits(
         table, SCORED, targets={"unseen_scaffold_fraction": 0.5, "median_nn": 0.5}, seed=0

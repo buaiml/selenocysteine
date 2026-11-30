@@ -2,38 +2,38 @@
 
 *Draft.*
 
-`fm` (short: `fm`) gathers everything about the foundation models in one place: what weights
+`se fm` (short: `se fm`) gathers everything about the foundation models in one place: what weights
 are on disk, what is embedded, what has been fine-tuned, and how to train more.
 
 ## Listing, aliasing, embedding
 
 ```bash
-fm list                                    # every model: pretrained weights on disk (size), train+test embedding coverage, fine-tunes
-fm training-runs                           # every training run: model, data, parameters, alias, status, weights path
-fm training-runs --models unimol chemeleon # only these models' runs
-fm training-runs --paths -n 10             # the newest 10, weights paths always shown
-fm alias results/unimol/best/model_0.pth run7   # name a weights path, usable as unimol[run7]
-fm embed                                   # embed train+test with every pretrained encoder and every fine-tune
-fm embed --model unimol                    # Uni-Mol's pretrained encoder and every Uni-Mol fine-tune
-fm embed --model unimol --only pretrained  # just the pretrained encoder (--only finetuned: just the fine-tunes)
-fm embed --model challenge_0 --dataset tdc_hlm   # one fine-tune (by alias), on another dataset
-fm train --model chemeleon --datasets challenge  # see Training, below
+se fm list                                    # every model: pretrained weights on disk (size), train+test embedding coverage, fine-tunes
+se fm training-runs                           # every training run: model, data, parameters, alias, status, weights path
+se fm training-runs --models unimol chemeleon # only these models' runs
+se fm training-runs --paths -n 10             # the newest 10, weights paths always shown
+se fm alias results/unimol/best/model_0.pth run7   # name a weights path, usable as unimol[run7]
+se fm embed                                   # embed train+test with every pretrained encoder and every fine-tune
+se fm embed --model unimol                    # Uni-Mol's pretrained encoder and every Uni-Mol fine-tune
+se fm embed --model unimol --only pretrained  # just the pretrained encoder (--only finetuned: just the fine-tunes)
+se fm embed --model challenge_0 --dataset tdc_hlm   # one fine-tune (by alias), on another dataset
+se fm train --model chemeleon --datasets challenge  # see Training, below
 ```
 
 The models are `chemprop` (no pretrained weights), `chemeleon`, `unimol`, `atom_jepa`, `atom_jepa_bio` and
-`monroe` (embedding only, no fine-tuning). Fine-tunes are found in the `fm train` run folders
+`monroe` (embedding only, no fine-tuning). Fine-tunes are found in the `se fm train` run folders
 (`results/runs/<id>__train__model=<model>_.../`) and in the older per-model homes (`results/chemprop/`,
 `results/unimol/`, ...). Each gets an alias saved in `foundation-path-alias.csv`, usable as `chemprop[ALIAS]`,
 `unimol[ALIAS]` or `atom_jepa[ALIAS]` wherever an input is accepted. When the terminal is too narrow for the weights
-path, `fm training-runs` leaves it out and the alias stands in for it (`--paths` always shows it). A path that never
-got an alias takes one with `fm alias PATH NAME`.
-`fm embed --dataset` takes dataset names, aliases or CSV paths (default: the challenge train and test sets) and only
-computes molecules that are not cached yet. On SCC, `scripts/fm.qsub` forwards every argument to `fm`, so one script
+path, `se fm training-runs` leaves it out and the alias stands in for it (`--paths` always shows it). A path that never
+got an alias takes one with `se fm alias PATH NAME`.
+`se fm embed --dataset` takes dataset names, aliases or CSV paths (default: the challenge train and test sets) and only
+computes molecules that are not cached yet. On SCC, `scripts/fm.qsub` forwards every argument to `se fm`, so one script
 covers `train` and `embed` alike.
 
 ## Training
 
-`fm train` trains any supported model on exactly the datasets you list.
+`se fm train` trains any supported model on exactly the datasets you list.
 Pick the model with `--model`:
 
 | `--model` | What it trains |
@@ -45,25 +45,25 @@ Pick the model with `--model`:
 | `atom_jepa_bio` | same, started from the Atom-JEPA-Bio encoder (`molecules` continued on PCBA bioassays) |
 
 ```bash
-fm train --list-datasets                     # selectable sources
-fm train --model chemprop --datasets challenge tdc_hlm pubchem:CYP1A2 bindingdb:CYP1A2,CYP2C8 --loss-function mae
-fm train --model chemeleon --datasets challenge pubchem:CYP1A2
-fm train --model unimol --datasets challenge pubchem:CYP1A2 --learning-rate 2e-4
+se fm train --list-datasets                     # selectable sources
+se fm train --model chemprop --datasets challenge tdc_hlm pubchem:CYP1A2 bindingdb:CYP1A2,CYP2C8 --loss-function mae
+se fm train --model chemeleon --datasets challenge pubchem:CYP1A2
+se fm train --model unimol --datasets challenge pubchem:CYP1A2 --learning-rate 2e-4
 # configs x learning rates x seeds: repeat --datasets, add --n-seeds N (or --seeds 0 1 2) and, for unimol, several
 # --learning-rate values; one model per combination
-fm train --model unimol --n-seeds 3 --learning-rate 1e-2 1e-3 1e-4 \
+se fm train --model unimol --n-seeds 3 --learning-rate 1e-2 1e-3 1e-4 \
     --datasets challenge \
     --datasets challenge pubchem:CYP1A2 bindingdb:CYP2C8 \
     --datasets pubchem:CYP1A2 bindingdb:CYP2C8
 # pretrain on stability, then train on the ADMET data plus auxiliary heads (chemprop/chemeleon)
-fm train --model chemprop --stage tdc_hlm tdc_rlm --stage challenge pubchem:CYP1A2
+se fm train --model chemprop --stage tdc_hlm tdc_rlm --stage challenge pubchem:CYP1A2
 # same thing, with per-stage settings and an encoder-size sweep
-fm train --model chemprop --pretrain tdc_hlm --finetune challenge pubchem:CYP1A2 \
+se fm train --model chemprop --pretrain tdc_hlm --finetune challenge pubchem:CYP1A2 \
     --stage-epochs 30 50 --stage-freeze-epochs 0 5 --stage-lr-warmup-shape linear cosine \
     --stage-loss mae huber --huber-delta 0.5 --hidden-dims 300 600 --mpn-dropouts 0 0.1
 ```
 
-`--datasets` takes any name from `fm train --list-datasets` (`challenge`, `pubchem`,
+`--datasets` takes any name from `se fm train --list-datasets` (`challenge`, `pubchem`,
 `bindingdb`, `tdi`, `tdc_hlm`, ...), as a bare `NAME` or `NAME:TARGET,TARGET`; heads are named
 `{target}-{source}`. Only what you list is trained on: `--datasets challenge` is the
 challenge labels alone, `--datasets challenge pubchem` is both, and `--datasets pubchem`
@@ -101,7 +101,7 @@ Other flags: `--learning-rate` (swept like seeds), `--head-lr-mult`, `--batch-si
 and `head.pt` under `<config>/lr_<lr>_seed_<N>/`.
 
 Chemprop training options (`src/models/chemprop_ext.py` patches them into
-`chemprop train`; `fm train` runs chemprop through it):
+`chemprop train`; `se fm train` runs chemprop through it):
 
 | Flag | Effect |
 |---|---|
@@ -123,7 +123,7 @@ is reported against. `blind_histogram` instead makes the held-out slices match t
 blind set's nearest-neighbour similarity distribution — 75% novel scaffolds rather
 than 100% — which is **not** comparable to the pinned numbers. It is a diagnostic for how much the
 pinned split understates performance, not a reporting axis. Its effect here has not been measured:
-the shift it causes was measured with `run` on feature models, and nothing says a
+the shift it causes was measured with `se run` on feature models, and nothing says a
 fine-tuned encoder moves by the same amount.
 
 Chemprop-based models pass unknown flags (`--batch-size`, `--accelerator`,
@@ -133,5 +133,5 @@ every stage: it is computed per molecule, cached in `data/features/`, and passed
 chemprop as `--descriptors-path` (non-finite values become 0 with a warning; chemprop
 scales them by default, `--no-descriptor-scaling` turns that off). To train on a ready table
 instead, `--data-path <table.csv> --target-columns <heads>`.
-On SCC, `scripts/fm.qsub` forwards its arguments to `fm train`. To add a
+On SCC, `scripts/fm.qsub` forwards its arguments to `se fm train`. To add a
 model, write a `Backend` in `src/models/training/` and register it in `BACKENDS`.

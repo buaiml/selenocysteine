@@ -3,7 +3,7 @@
 import numpy as np
 import polars as pl
 
-import models.training.chemprop as backend
+import selenocysteine.models.training.chemprop as backend
 
 
 def _table() -> pl.DataFrame:

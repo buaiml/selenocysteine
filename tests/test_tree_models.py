@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-from models import CYPModel, REGISTRY
-from models.utils import drop_nan_rows
+from selenocysteine.models import CYPModel, REGISTRY
+from selenocysteine.models.utils import drop_nan_rows
 
 
 @pytest.mark.parametrize("name", ["random_forest", "lightgbm", "xgboost"])

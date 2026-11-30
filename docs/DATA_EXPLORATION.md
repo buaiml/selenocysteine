@@ -2,18 +2,18 @@
 
 *Draft.*
 
-`data explore` and `data compare` both take a registered dataset name, an alias, or a path to any CSV with
+`se data explore` and `se data compare` both take a registered dataset name, an alias, or a path to any CSV with
 a SMILES column, so they work on external tables as readily as on the project's own.
 
 ```bash
-data explore test                      # clusters, drawn to reports/test_clusters.png
-data explore train --cutoff 0.55 --min-size 10 --max-clusters 16
-data compare train test                # the question behind most of this repo
-data compare train chembl --out reports/train_vs_chembl.txt
-data compare train test --nn-threshold 0.6 --null-draws 20
+se data explore test                      # clusters, drawn to reports/test_clusters.png
+se data explore train --cutoff 0.55 --min-size 10 --max-clusters 16
+se data compare train test                # the question behind most of this repo
+se data compare train chembl --out reports/train_vs_chembl.txt
+se data compare train test --nn-threshold 0.6 --null-draws 20
 ```
 
-| `data explore` | |
+| `se data explore` | |
 |---|---|
 | `--targets COLUMN...` | label columns to summarize (default: the challenge's, else every numeric column) |
 | `--cutoff FLOAT` | Butina *distance* cutoff; lower means tighter clusters (default: 0.4) |
@@ -23,7 +23,7 @@ data compare train test --nn-threshold 0.6 --null-draws 20
 | `--max-molecules N` | sample this many molecules first; 0 uses all |
 | `--out PATH` | figure path (default: `reports/<dataset>_clusters.png`) |
 
-| `data compare` | |
+| `se data compare` | |
 |---|---|
 | `--targets COLUMN...` | label columns to test (default: the challenge's, else every shared numeric column) |
 | `--cutoff FLOAT` | Butina distance cutoff for cluster coverage (default: 0.4) |
@@ -44,7 +44,7 @@ On the CYP blind set it picks out imidazole, thiophene, thiazole and methylenedi
 unprompted, which is the heme-binding and mechanism-based-inactivation chemistry the motif table encodes.
 
 The figure's captions are also printed, so the clusters are greppable without opening the PNG. The first
-three of `data explore test`:
+three of `se data explore test`:
 
 ```text
 test: 750 molecules, 750 clustered at Butina cutoff 0.4
@@ -90,7 +90,7 @@ drivers            the named features whose distributions move most, by effect s
 labels             per shared target, each side's mean and spread and a KS test
 ```
 
-`data compare train test` on the shipped CYP data:
+`se data compare train test` on the shipped CYP data:
 
 ```text
 train (4905 rows, 4901 skeletons) vs test (750 rows, 748 skeletons)
@@ -198,7 +198,7 @@ side shrinks the image for reasons unrelated to chemistry.
 
 ## Read-across: do labels follow structure?
 
-`data explore` ends with three tables that `data compare` and the cluster panels cannot give, because they
+`se data explore` ends with three tables that `se data compare` and the cluster panels cannot give, because they
 are the only part that joins structure to *labels*. For every labelled molecule it takes the label of its
 nearest labelled neighbour among the other folds — retrieved through the shipped `nn_features` code, not a
 reimplementation — and rank-correlates the transferred label with the truth, one similarity space at a
@@ -221,8 +221,8 @@ read-across: test has no label column, so there is nothing to transfer -- skippe
 | `--no-read-across` | cluster only |
 
 ```bash
-data explore train                                      # clusters, then the three tables
-data explore train --spaces morgan maccs --no-read-across   # clusters only
+se data explore train                                      # clusters, then the three tables
+se data explore train --spaces morgan maccs --no-read-across   # clusters only
 ```
 
 On the CYP training set, retrieving in Morgan and MACCS only:

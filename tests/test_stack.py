@@ -2,7 +2,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from models.stack import (
+from selenocysteine.models.stack import (
     fit_nnls_stack,
     _seed_averaging,
     fit_ridgecv_stack,
@@ -10,8 +10,8 @@ from models.stack import (
     predict_stack
 )
 from polars.testing import assert_frame_equal
-from data_tools.datasets import challenge
-from models.validation import deduplication_filter
+from selenocysteine.data_tools.datasets import challenge
+from selenocysteine.models.validation import deduplication_filter
 
 # Several label columns for the cases that need more than one target. The challenge scores a
 # single target, but a stacker is handed whichever columns it is asked to fit, so these are the
@@ -493,7 +493,7 @@ def test_stack_uses_supplied_folds(
         for target in targets
     ]
        
-    monkeypatch.setattr(f"models.stack.{estimator_name}", FakeEstimator)
+    monkeypatch.setattr(f"selenocysteine.models.stack.{estimator_name}", FakeEstimator)
     fit_stack(shuffled_predictions, shuffled_truth)
     assert len(fit_calls) == len(targets)
 

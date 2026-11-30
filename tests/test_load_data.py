@@ -3,8 +3,8 @@
 import polars as pl
 import pytest
 
-from data_tools.datasets import challenge
-from data_tools.load import load_data, test_file, train_file
+from selenocysteine.data_tools.datasets import challenge
+from selenocysteine.data_tools.load import load_data, test_file, train_file
 
 BENZENES = ["Cc1ccccc1", "CCc1ccccc1", "CCCc1ccccc1", "COc1ccccc1", "Clc1ccccc1", "Fc1ccccc1"]
 PYRIDINES = ["Cc1ccncc1", "CCc1ccncc1", "CCCc1ccncc1", "COc1ccncc1", "Clc1ccncc1", "Fc1ccncc1"]

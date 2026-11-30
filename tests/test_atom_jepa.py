@@ -4,7 +4,7 @@ import types
 import numpy as np
 import polars as pl
 
-from representations.atom_jepa import AtomJEPA, AtomJEPABio
+from selenocysteine.representations.atom_jepa import AtomJEPA, AtomJEPABio
 
 
 class _Stub:
@@ -46,6 +46,6 @@ def test_variants_load_their_encoder(monkeypatch):
 
 
 def test_registered():
-    from data_tools.inputs import INPUT_REGISTRY
+    from selenocysteine.data_tools.inputs import INPUT_REGISTRY
 
     assert "atom_jepa" in INPUT_REGISTRY and "atom_jepa_bio" in INPUT_REGISTRY

@@ -19,21 +19,21 @@ python -c "import torch; print('torch', torch.__version__, 'cuda', torch.version
 
 # The cache is keyed by SMILES over train.csv + test.csv, so both must be present.
 # Data is gitignored; fetch it once on the cluster (skips files already present):
-#   data fetch all
+#   se data fetch all
 if [ ! -f data/train.csv ] || [ ! -f data/test.csv ]; then
-    echo "Missing data/train.csv or data/test.csv. Run \`data fetch all\` first." >&2
+    echo "Missing data/train.csv or data/test.csv. Run \`se data fetch all\` first." >&2
     exit 1
 fi
 
-# Every argument goes to `rep`. Only molecules missing from the cache are computed, so re-running
+# Every argument goes to `se rep`. Only molecules missing from the cache are computed, so re-running
 # after new data is cheap.
 #   qsub scripts/rep.qsub embed chemeleon monroe
 #   qsub scripts/rep.qsub embed unimol[/path/to/model_0.pth] atom_jepa[/path/encoder.pt]
 #   qsub scripts/rep.qsub embed all          # includes the slow xtb blocks; give it 48h
 #   qsub scripts/rep.qsub stats all
 if [ "$#" -eq 0 ]; then
-    echo "Pass a rep subcommand, e.g. embed chemeleon monroe (or embed all)." >&2
+    echo "Pass an `se rep` subcommand, e.g. embed chemeleon monroe (or embed all)." >&2
     exit 1
 fi
 
-rep "$@"
+se rep "$@"

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from models import foundation_model as fm
+from selenocysteine.models import foundation_model as fm
 
 
 def _touch(path: Path, size: int = 10) -> Path:
@@ -34,7 +34,7 @@ def machine(tmp_path, monkeypatch):
 
 
 def test_catalog_trainables_match_the_training_backends():
-    from models.training import BACKENDS
+    from selenocysteine.models.training import BACKENDS
 
     assert set(fm.TRAINABLE) == set(BACKENDS)
     for f in fm.CATALOG.values():

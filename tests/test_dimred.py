@@ -8,7 +8,7 @@ pytest.importorskip("torch")
 
 from sklearn.decomposition import PCA
 
-from models.dimred import DimRed, TorchPCA, fit, parse_spec
+from selenocysteine.models.dimred import DimRed, TorchPCA, fit, parse_spec
 
 
 def test_matches_sklearn_pca_up_to_sign():

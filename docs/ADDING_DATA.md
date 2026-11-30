@@ -5,7 +5,7 @@
 Each dataset lives under `src/data_tools/dataset_defs/` and holds everything it needs: its source URL, its
 `fetch` step, an optional `derive` step, the files each writes, and the training heads the result offers
 (`--datasets NAME:TARGET`). Adding a dataset means adding a module there and changing nothing else —
-`data_tools.datasets.registry()` discovers it, `data list` shows it, and `--datasets` accepts it.
+`data_tools.datasets.registry()` discovers it, `se data list` shows it, and `--datasets` accepts it.
 
 Layout:
 
@@ -21,8 +21,8 @@ Layout:
 
 **Obtaining.** `fetch` pulls raw data from the source; `derive` (optional) builds the model-ready table
 from what fetch wrote. Both take the data directory and write under it. `fetched` and `derived` list what
-each writes — that is what `data list` reports and `data remove` deletes. `directories` names extra
-directories fetch fills, removed whole by `data remove`.
+each writes — that is what `se data list` reports and `se data remove` deletes. `directories` names extra
+directories fetch fills, removed whole by `se data remove`.
 
 **Training.** `sources` declares the heads the resulting file offers, keyed by the name `--datasets
 NAME:TARGET` selects. A dataset may declare none (nothing to train on, like the blinded test split), one,
@@ -42,7 +42,7 @@ or several from one file (`family_heads.csv` yields both `chembl` and `bindingdb
 ## Fetch, derive, and re-running
 
 Fetching reuses raw files already on disk; `--redownload` goes back to the source. The derive step runs
-either way, so changing a reshape and re-running `data fetch NAME` rebuilds the model-ready table without
+either way, so changing a reshape and re-running `se data fetch NAME` rebuilds the model-ready table without
 touching the network. That matters most for `p450_family`, whose fetch crawls UniProt, ChEMBL and
 BindingDB for hundreds of proteins, and for `pubchem_aid1851`, whose raw table is ~24 MB.
 

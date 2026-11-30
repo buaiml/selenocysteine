@@ -4,7 +4,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from data_tools.split_column import (
+from selenocysteine.data_tools.split_column import (
     _histogram,
     _histogram_cost,
     _median_cost,
@@ -100,7 +100,7 @@ def test_analog_series_keeps_parents_in_train(frame):
 def test_analog_series_holds_out_only_similar_molecules(frame):
     from rdkit import DataStructs
 
-    from data_tools.split_column import _morgan_fingerprints
+    from selenocysteine.data_tools.split_column import _morgan_fingerprints
 
     splits, _ = assign_analog_series_splits(
         frame, [TARGET], n_parents=3, max_analogs=5, similarity=0.4, seed=0,

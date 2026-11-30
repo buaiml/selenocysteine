@@ -5,7 +5,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from representations.cyp_pharmacophore import (
+from selenocysteine.representations.cyp_pharmacophore import (
     _MOTIFS,
     HemeCoordinationMotifs,
 )
@@ -125,7 +125,7 @@ def test_dtype_is_float64():
 
 
 # --- mechanism-based inactivation (cyp_tdi_v2) ---
-from representations.cyp_pharmacophore import MechanismBasedAlerts
+from selenocysteine.representations.cyp_pharmacophore import MechanismBasedAlerts
 
 TDI = MechanismBasedAlerts()
 
@@ -164,7 +164,7 @@ def test_tdi_no_match_gives_zeros_and_invalid_gives_nan():
 
 
 # --- isoform-preference descriptors (cyp_isoform_v2) ---
-from representations.cyp_pharmacophore import (
+from selenocysteine.representations.cyp_pharmacophore import (
     _ISOFORM_FEATURES,
     IsoformPreferenceDescriptors,
 )
@@ -229,7 +229,7 @@ def test_isoform_hbond_and_polarity_columns_are_not_transposed():
     assert flat["iso_fraction_csp3"] == 0.0
 
 
-from representations.cyp_pharmacophore import ERG_N_FEATURES, ErGFingerprint
+from selenocysteine.representations.cyp_pharmacophore import ERG_N_FEATURES, ErGFingerprint
 
 ERG = ErGFingerprint()
 
@@ -276,7 +276,7 @@ def test_erg_row_matches_a_direct_rdkit_call():
     assert not np.array_equal(prop, direct)
 
 
-from data_tools.inputs import INPUT_REGISTRY
+from selenocysteine.data_tools.inputs import INPUT_REGISTRY
 
 
 def test_all_four_blocks_are_registered():
@@ -343,7 +343,7 @@ def test_table_content_hash_pins_the_version():
     """
     import hashlib
 
-    import representations.cyp_pharmacophore as cp
+    import selenocysteine.representations.cyp_pharmacophore as cp
 
     payload = "|".join(
         [f"{m.name}={m.smarts}" for m in cp._MOTIFS]

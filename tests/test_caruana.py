@@ -2,10 +2,10 @@ import numpy as np
 import polars as pl
 import pytest
 
-from data_tools.datasets import challenge
-from models.caruana import fit_caruana_stack, bagging_wrapper
-from models.stack import predict_stack
-import models.caruana as caruana
+from selenocysteine.data_tools.datasets import challenge
+from selenocysteine.models.caruana import fit_caruana_stack, bagging_wrapper
+from selenocysteine.models.stack import predict_stack
+import selenocysteine.models.caruana as caruana
 
 
 @pytest.fixture

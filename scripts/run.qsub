@@ -14,5 +14,5 @@ source .venv/bin/activate
 
 python -c "import omegaconf;from unimol_tools import UniMolRepr; print('Unimol Environment Successfully Found')"
 
-# Every argument goes to `run`: qsub scripts/run.qsub --input chemeleon --models decision_tree
-run "$@"
+# Every argument goes to `se run`: qsub scripts/run.qsub --input chemeleon --models decision_tree
+se run "$@"

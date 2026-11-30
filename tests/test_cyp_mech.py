@@ -7,7 +7,7 @@ import pytest
 
 pytest.importorskip("dimorphite_dl")
 
-from representations.cyp_mech import FEATURES, CYPMechanisticBlock, most_basic_pka  # noqa: E402
+from selenocysteine.representations.cyp_mech import FEATURES, CYPMechanisticBlock, most_basic_pka  # noqa: E402
 from rdkit import Chem  # noqa: E402
 
 

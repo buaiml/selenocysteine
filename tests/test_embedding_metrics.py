@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from representations import embedding_metrics as em
+from selenocysteine.representations import embedding_metrics as em
 
 
 def _blobs(n: int, d: int, shift: float, seed: int) -> np.ndarray:

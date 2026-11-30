@@ -7,11 +7,11 @@ import pytest
 from sklearn.exceptions import DataConversionWarning
 from sklearn.neighbors import KNeighborsRegressor
 
-from models import CYPModel, REGISTRY
-from models import knn as knn_module
-from models.hyperparams import parse_model_spec
-from models.knn import BINARY_METRICS, KNN, is_binary
-from models.utils import drop_nan_rows
+from selenocysteine.models import CYPModel, REGISTRY
+from selenocysteine.models import knn as knn_module
+from selenocysteine.models.hyperparams import parse_model_spec
+from selenocysteine.models.knn import BINARY_METRICS, KNN, is_binary
+from selenocysteine.models.utils import drop_nan_rows
 
 
 @pytest.fixture(autouse=True)
