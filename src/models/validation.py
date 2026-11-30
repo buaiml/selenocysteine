@@ -14,7 +14,7 @@ from scipy.spatial.distance import squareform
 
 from data_tools.datasets import challenge
 from data_tools.inputs import INPUT_REGISTRY, featurize, is_known_input
-from models import REGISTRY
+from models.hyperparams import build_model, parse_model_spec
 from models.utils import drop_nan_rows
 
 
@@ -49,8 +49,7 @@ def validation_prediction(
     if not isinstance(model_params, dict):
         raise ValueError("model_params must be dict")
 
-    if model_name not in REGISTRY:
-        raise ValueError(f"Unknown model: {model_name!r}. Available: {list(REGISTRY.keys())}")
+    parse_model_spec(model_name)  # fail early on an unknown model or argument
 
     unknown = [n for n in input_names if not is_known_input(n)]
     if unknown:
@@ -205,7 +204,7 @@ def validation_prediction(
         if not np.isfinite(X_val).all():
             raise ValueError(f"Non-finite val features for {target}")
             
-        model = REGISTRY[model_name](**model_params)
+        model = build_model(model_name, model_params)
         model.fit(X_train, y_train)
         values = np.asarray(model.predict(X_val), dtype=np.float64)
 

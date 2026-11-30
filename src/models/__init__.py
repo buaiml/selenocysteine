@@ -1,7 +1,8 @@
 """Model registry for the OpenADMET CYP challenge.
 
 To add a new model: create a module in this directory, subclass CYPModel,
-set a unique `name` class variable, and add it here.
+set a unique `name` class variable, declare its tunable arguments in
+`search_space` (see models.hyperparams), and add it here.
 """
 
 from models.base import CYPModel
