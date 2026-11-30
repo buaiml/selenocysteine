@@ -196,22 +196,73 @@ even fan-in is a congeneric expansion, which is the structure this blind set was
 parents. Both directions are computed on the full sets, never the probe's sample, since subsampling either
 side shrinks the image for reasons unrelated to chemistry.
 
-## Read-across, before building a feature out of it
+## Read-across: do labels follow structure?
 
-`neighbour-transfer` is the cheap diagnostic: for every labelled molecule it transfers the label of its
-nearest neighbour among the other folds and rank-correlates that with the truth, one similarity space at a
-time, with no model involved. A space that scores near zero there has no read-across to give `nn_features`.
+`data explore` ends with three tables that `data compare` and the cluster panels cannot give, because they
+are the only part that joins structure to *labels*. For every labelled molecule it takes the label of its
+nearest labelled neighbour among the other folds — retrieved through the shipped `nn_features` code, not a
+reimplementation — and rank-correlates the transferred label with the truth, one similarity space at a
+time. A space that cannot beat zero here has no read-across to give `--input nn_features`.
 
-```bash
-neighbour-transfer
-neighbour-transfer --spaces rdkit morgan maccs chemeleon --nfolds 5 --cv-split scaffold
+**It needs labels**, so a table without any (a blinded set) skips it and says so:
+
+```text
+read-across: test has no label column, so there is nothing to transfer -- skipped
 ```
 
-It reads the scored dataset and its targets from the dataset spec and retrieves through the same code
-`nn_features` uses, so the table describes what that input would actually see. On the CYP direct-inhibition
-training set it put RDKit descriptor cosine at 0.258 mean rho and ECFP4/Tanimoto last at 0.081 (negative on
-one isoform), which is where the default space comes from. Read the ranking as a filter, not a ranking: see
-[MODELS_AND_DESCRIPTORS.md](MODELS_AND_DESCRIPTORS.md#nn_features) for what happened when it was ablated.
+| Flag | |
+|---|---|
+| `--spaces NAME...` | spaces to retrieve in (default: `rdkit morgan maccs avalon`) |
+| `--nfolds N` | folds (default: 5) |
+| `--cv-split random\|scaffold\|butina` | fold assignment (default: `scaffold`) |
+| `--k N` | neighbours behind the coherence ratio (default: 5) |
+| `--identity none\|inchikey\|block` | identity key blanked alongside the query (default: `block`) |
+| `--stratum FLOAT` | ECFP4 nearest-neighbour similarity defining the analogue-rich stratum (default: 0.5) |
+| `--no-read-across` | cluster only |
 
-Whether neighbour support predicts error at all — it does not, on this challenge — is
+```bash
+data explore train                                      # clusters, then the three tables
+data explore train --spaces morgan maccs --no-read-across   # clusters only
+```
+
+On the CYP training set, retrieving in Morgan and MACCS only:
+
+```text
+train: 4905 molecules, scaffold folds [981, 981, 981, 981, 981], targets CYP1A2, CYP2C9, CYP2D6, CYP3A4
+ECFP4 nearest-neighbour similarity: median 0.435, 1279/4905 rows >= 0.5
+
+ 1-NN transferred-label Spearman (higher = more read-across signal)
+ Space    CYP1A2    CYP2C9   CYP2D6   CYP3A4     mean
+ morgan   0.2029   -0.0429   0.1730   0.0707   0.1009
+ maccs    0.2000    0.1067   0.1553   0.2622   0.1810
+
+ Local label coherence at k=5 (1.0 = neighbours no better than random)
+ Space    CYP1A2   CYP2C9   CYP2D6   CYP3A4     mean
+ morgan   0.9238   0.9307   0.9403   0.9064   0.9253
+ maccs    0.9229   0.9398   0.9445   0.8724   0.9199
+
+ Spearman within the ECFP4 >= 0.5 stratum (where analogue expansions sit)
+ Space    CYP1A2    CYP2C9   CYP2D6   CYP3A4     mean
+ morgan   0.1738   -0.0740   0.2269   0.2820   0.1522
+ maccs    0.1490    0.0839   0.1942   0.3335   0.1902
+
+scored rows: CYP1A2 1412 (255 near), CYP2C9 1285 (342 near), CYP2D6 1493 (232 near), CYP3A4 2335 (841 near)
+```
+
+Three things to read off it:
+
+- **`rho`** ranks the retrieval spaces. MACCS transfers better than ECFP4 here, and ECFP4 goes *negative*
+  on CYP2C9 — a space whose neighbours carry anti-signal for that isoform.
+- **`coherence`** near 0.93 everywhere says a structural neighbour's label is barely closer than a random
+  molecule's. That flat ceiling is the reason the `nn_features` ablation came out null
+  ([MODELS_AND_DESCRIPTORS.md](MODELS_AND_DESCRIPTORS.md#nn_features)).
+- **the stratum column** says whether read-across improves as neighbours get closer. CYP3A4 in Morgan goes
+  0.071 pooled to 0.282 among analogues; CYP2C9 stays negative. Pooling hides both.
+
+Read the ranking as a filter, not a ranking: a space scoring near zero can be ruled out, but a space
+scoring well still has to be ablated. In the `nn_features` ablation the two spaces came out the other way
+round — RDKit had the best transfer correlation and the most harmful block, because RDKit descriptors
+encode logP and size, which the base model already consumes.
+
+Whether neighbour support predicts *error* at all — it does not, on this challenge — is
 [NEIGHBOUR_SUPPORT.md](NEIGHBOUR_SUPPORT.md).

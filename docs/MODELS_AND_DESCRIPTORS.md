@@ -90,13 +90,13 @@ The shuffled-label control passing means the fold-aware plumbing is doing its jo
 fold's labels were reaching another fold's features, the real block would have beaten the
 permuted one. It does not.
 
-The diagnostic is `neighbour-transfer`, and it is the cheap thing to run first: for every
-labelled molecule it transfers the label of its nearest neighbour among the other folds and
-rank-correlates that with the truth, one similarity space at a time, with no model involved.
-A space that scores near zero there has no read-across to give `nn_features`.
+The diagnostic is the read-across section of `data explore`, and it is the cheap thing to run first: for
+every labelled molecule it transfers the label of its nearest neighbour among the other folds and
+rank-correlates that with the truth, one similarity space at a time, with no model involved. A space that
+scores near zero there has no read-across to give `nn_features`.
 
-Read `neighbour-transfer`'s ranking as a filter, not a ranking (see
-[DATA_EXPLORATION.md](DATA_EXPLORATION.md#read-across-before-building-a-feature-out-of-it)). In the
+Read that ranking as a filter, not a ranking (see
+[DATA_EXPLORATION.md](DATA_EXPLORATION.md#read-across-do-labels-follow-structure)). In the
 ablation above the two spaces came out the other way round: ECFP4 had the worst transfer correlation and
 the least harmful block, RDKit the best correlation and the most harmful one. RDKit descriptors encode
 logP and size, which the base model already consumes, so neighbours that look close in that space tell it

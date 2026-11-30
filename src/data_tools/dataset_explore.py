@@ -327,3 +327,24 @@ def run(args) -> None:
 
     out = Path(args.out) if args.out else Path("reports") / f"{name}_clusters.png"
     print(f"wrote {draw(exploration, out)}", file=sys.stderr)
+
+    # Clusters say what chemistry is here; read-across says whether labels follow it. The second question
+    # only exists where there are labels, so a blinded table skips it with a note rather than an error.
+    if not getattr(args, "no_read_across", False):
+        from data_tools.neighbour_transfer import read_across
+
+        read_across(
+            df,
+            targets,
+            name=name,
+            smiles_column=args.smiles_column,
+            spaces=args.spaces,
+            n_folds=args.nfolds,
+            cv_split=args.cv_split,
+            seed=args.seed,
+            k=args.k,
+            identity=args.identity,
+            stratum=args.stratum,
+            cache_dir=args.feature_dir,
+            shorthand=(lambda target: target.removesuffix(suffix)) if suffix else None,
+        )

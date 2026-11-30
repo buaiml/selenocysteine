@@ -33,7 +33,8 @@ data alias NAME ALIAS      # short alias, stored in data-alias.csv
 ## Looking at the chemistry
 
 ```bash
-data explore test          # Bemis-Murcko / Butina clusters, their medoids, and what separates them
+data explore test          # Butina clusters, their medoids, and what separates them
+                           # plus, where the table has labels, whether neighbours' labels transfer
 data compare train test    # separability, distance, overlap, coverage and the features behind them
 ```
 
