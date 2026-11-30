@@ -161,3 +161,7 @@ CHALLENGE_URL=openadmet/cyp-challenge
 ([JacksonBurns/cyp-challenge](https://github.com/JacksonBurns/cyp-challenge), commit `4e06e9b`).
 `THIRD_PARTY_NOTICES.md` lists those, the pretrained weights this project downloads and their licenses,
 the published methods implemented here, and the literature behind the pharmacophore block.
+
+## A note on test cases
+
+They were removed. Claude deemed them necessary but upon further inspection they were worse than useless.
