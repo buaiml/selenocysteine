@@ -7,8 +7,8 @@ import pytest
 
 pytest.importorskip("tblite")
 
-from representations import cyp_xtb  # noqa: E402
-from representations.cyp_xtb import (  # noqa: E402
+from selenocysteine.representations import cyp_xtb  # noqa: E402
+from selenocysteine.representations.cyp_xtb import (  # noqa: E402
     ALL_FEATURES,
     ELEC_FEATURES,
     SOLV_FEATURES,
@@ -63,6 +63,6 @@ def test_deterministic_and_salt_stripped():
 
 
 def test_registered():
-    from data_tools.inputs import INPUT_REGISTRY
+    from selenocysteine.data_tools.inputs import INPUT_REGISTRY
 
     assert {"xtb_solv_v1", "xtb_elec_v1"} <= set(INPUT_REGISTRY)

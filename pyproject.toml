@@ -3,25 +3,17 @@ requires = ["setuptools>=61", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "openadmet-cyp"
+name = "selenocysteine"
 authors = [
     {name = "Denali Schlesinger", email = "dsch28@bu.edu"},
 ]
-description = "Code for OpenADMET CYP Inhibition Blind Challenge"
+description = "Selenocysteine: faster iteration on small-molecule property blind challenges"
 readme = "README.md"
 requires-python = ">=3.11,<3.15"
 dynamic = ["version", "dependencies"]
 
 [project.scripts]
-data = "data_tools.data_cli:main"
-fm = "models.foundation_model:main"
-foundation-model = "models.foundation_model:main"
-rep = "data_tools.representations_cli:main"
-representations = "data_tools.representations_cli:main"
-run = "models.evaluate:main"
-plot = "models.plot_results:main"
-logs = "models.run_log:main"
-leaderboard = "data_tools.leaderboard_cli:main"
+se = "selenocysteine.cli:main"
 
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements.txt"]}

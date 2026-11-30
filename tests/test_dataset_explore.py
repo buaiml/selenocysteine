@@ -4,8 +4,8 @@ import numpy as np
 import polars as pl
 import pytest
 
-from data_tools.dataset_explore import draw, explore
-from data_tools.describe import feature_shifts, named_features, target_columns, target_stats
+from selenocysteine.data_tools.dataset_explore import draw, explore
+from selenocysteine.data_tools.describe import feature_shifts, named_features, target_columns, target_stats
 
 # Two chemotypes that share nothing: long aliphatic chains, and fused aromatics carrying a basic amine.
 _CHAINS = [
@@ -112,8 +112,8 @@ def test_clusters_are_ordered_largest_first():
 
 def test_medoid_is_the_member_nearest_the_others(two_chemotypes):
     """A medoid on the cluster's edge would make the panel misrepresent the cluster."""
-    from data_tools.describe import fingerprints
-    from data_tools.dataset_explore import _tanimoto_matrix
+    from selenocysteine.data_tools.describe import fingerprints
+    from selenocysteine.data_tools.dataset_explore import _tanimoto_matrix
 
     result = explore(two_chemotypes, min_size=3, targets=[])
     fp = fingerprints(two_chemotypes["SMILES"])

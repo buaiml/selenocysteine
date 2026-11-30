@@ -10,7 +10,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from representations import monroe as monroe_mod
+from selenocysteine.representations import monroe as monroe_mod
 
 
 def _reload(monkeypatch, home):
@@ -106,7 +106,7 @@ def test_parse_spec_and_cache_name(tmp_path):
 
 
 def test_registered_and_known_input():
-    from data_tools.inputs import INPUT_REGISTRY, is_known_input
+    from selenocysteine.data_tools.inputs import INPUT_REGISTRY, is_known_input
 
     assert "monroe" in INPUT_REGISTRY
     assert is_known_input("monroe") and is_known_input("monroe[/some/checkpoint]")

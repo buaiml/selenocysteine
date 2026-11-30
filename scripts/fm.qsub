@@ -18,9 +18,9 @@ nvidia-smi --query-gpu=name,compute_cap --format=csv,noheader
 python -c "import torch; print('torch', torch.__version__, 'cuda', torch.version.cuda, torch.cuda.get_arch_list())"
 
 # Data is gitignored; fetch it once on the cluster (skips files already present):
-#   data fetch all
+#   se data fetch all
 if [ ! -f data/train.csv ] || [ ! -d data/metabolism ]; then
-    echo "Missing data/. Run \`data fetch all\` first." >&2
+    echo "Missing data/. Run \`se data fetch all\` first." >&2
     exit 1
 fi
 
@@ -30,8 +30,8 @@ fi
 #        --datasets challenge --datasets challenge pubchem:CYP1A2
 #   qsub scripts/fm.qsub embed --model unimol --dataset tdc_hlm
 if [ "$#" -eq 0 ]; then
-    echo "Pass an fm subcommand, e.g. train --model chemeleon --datasets challenge, or embed." >&2
+    echo "Pass an `se fm` subcommand, e.g. train --model chemeleon --datasets challenge, or embed." >&2
     exit 1
 fi
 
-fm "$@"
+se fm "$@"

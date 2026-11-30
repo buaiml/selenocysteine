@@ -3,7 +3,7 @@
 import polars as pl
 import pytest
 
-from data_tools.datasets import challenge
+from selenocysteine.data_tools.datasets import challenge
 
 
 @pytest.fixture

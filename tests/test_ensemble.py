@@ -2,8 +2,8 @@ import numpy as np
 import polars as pl
 import pytest
 
-from data_tools.datasets import challenge
-import models.ensemble as ensemble
+from selenocysteine.data_tools.datasets import challenge
+import selenocysteine.models.ensemble as ensemble
 
 
 @pytest.fixture

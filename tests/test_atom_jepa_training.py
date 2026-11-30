@@ -3,10 +3,10 @@ import pandas as pd
 import pytest
 import torch
 
-from models.foundation_model import KINDS
-from models.training import BACKENDS
-from models.training.atom_jepa import masked_abs_error, split_holdout
-from representations.atom_jepa import parse_spec
+from selenocysteine.models.foundation_model import KINDS
+from selenocysteine.models.training import BACKENDS
+from selenocysteine.models.training.atom_jepa import masked_abs_error, split_holdout
+from selenocysteine.representations.atom_jepa import parse_spec
 
 
 def test_backends_registered():

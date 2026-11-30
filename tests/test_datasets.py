@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from data_tools import data_cli
-from data_tools.dataset_spec import DatasetSpec, Source
-from data_tools.datasets import blind_spec, challenge, parse_selector, registry
+from selenocysteine.data_tools import data_cli
+from selenocysteine.data_tools.dataset_spec import DatasetSpec, Source
+from selenocysteine.data_tools.datasets import blind_spec, challenge, parse_selector, registry
 
 EXPECTED = [
     "train",
@@ -36,7 +36,7 @@ def test_registry_discovers_every_dataset_in_order():
 def test_a_dataset_package_contributes_one_dataset_not_one_per_submodule():
     # pubchem_aid1851 and p450_family are packages: their fetch/derive code sits beside the spec. Discovery must
     # take the package's SPEC and leave its implementation alone.
-    import data_tools.dataset_defs.p450_family as p450
+    import selenocysteine.data_tools.dataset_defs.p450_family as p450
 
     assert Path(p450.__file__).name == "__init__.py", "p450_family should be a package holding its own code"
     assert [n for n in registry() if n.startswith("p450")] == ["p450_family"]
@@ -44,7 +44,7 @@ def test_a_dataset_package_contributes_one_dataset_not_one_per_submodule():
 
 
 def test_dataset_specific_code_lives_under_dataset_defs():
-    import data_tools
+    from selenocysteine import data_tools
 
     shared = {p.stem for p in Path(data_tools.__file__).parent.glob("*.py")}
     assert not shared & {"pubchem", "family_datasets", "family_heads"}, "a dataset's code escaped dataset_defs"
@@ -78,7 +78,7 @@ def test_sources_read_a_file_their_dataset_writes():
 
 
 def test_merge_sources_come_from_the_registry():
-    from data_tools.merge_datasets import SOURCES
+    from selenocysteine.data_tools.merge_datasets import SOURCES
 
     assert list(SOURCES) == [s for spec in registry().values() for s in spec.sources]
 

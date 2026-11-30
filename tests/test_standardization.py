@@ -4,8 +4,8 @@ import numpy as np
 import polars as pl
 import pytest
 
-from data_tools import standardization
-from data_tools.inputs import featurize
+from selenocysteine.data_tools import standardization
+from selenocysteine.data_tools.inputs import featurize
 
 
 @pytest.fixture(autouse=True)

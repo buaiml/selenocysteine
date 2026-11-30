@@ -8,7 +8,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from representations import chemeleon
+from selenocysteine.representations import chemeleon
 
 
 def _reload(monkeypatch, chemprop_home):

@@ -8,7 +8,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from data_tools.dataset_compare import _cluster_coverage, _scaffolds, compare
+from selenocysteine.data_tools.dataset_compare import _cluster_coverage, _scaffolds, compare
 
 # Aliphatics, varied enough that Morgan has bits to work with. A pure homologous series would not be: every
 # radius-2 environment in CCCCCCCCCO is also in CCCCCCCCCCCO, so the two have identical fingerprints and

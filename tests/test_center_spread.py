@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from models.center_spread import center_spread, load_targets
+from selenocysteine.models.center_spread import center_spread, load_targets
 
 
 def _csv(tmp_path, text):

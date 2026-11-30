@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from models.recalibrate import apply_affine, fit_affine, recalibrate
+from selenocysteine.models.recalibrate import apply_affine, fit_affine, recalibrate
 
 
 def test_fit_recovers_known_map():
@@ -44,7 +44,7 @@ def test_recalibrate_without_blind():
 
 
 def test_write_affine_csv(tmp_path):
-    from models.evaluate import _AFFINE_COLUMNS, _write_affine
+    from selenocysteine.models.evaluate import _AFFINE_COLUMNS, _write_affine
 
     rows = [dict(zip(_AFFINE_COLUMNS, ("CYP3A4_pIC50_direct_inhibition", "ridge", "maccs", "scaffold", 42, 1868, 0.75, 1.0)))]
     path = tmp_path / "nested" / "affine.csv"
@@ -58,7 +58,7 @@ def test_write_affine_csv(tmp_path):
 
 def test_member_predictions_round_trip(tmp_path):
     """The saved member rows are enough to refit the run's affine map without refitting the models."""
-    from models.evaluate import _MEMBER_COLUMNS, _write_members
+    from selenocysteine.models.evaluate import _MEMBER_COLUMNS, _write_members
 
     rng = np.random.default_rng(5)
     y = rng.normal(size=40)

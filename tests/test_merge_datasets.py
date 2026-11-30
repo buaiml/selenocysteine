@@ -4,7 +4,7 @@
 import polars as pl
 import pytest
 
-from data_tools.merge_datasets import merge, parse_dataset_specs
+from selenocysteine.data_tools.merge_datasets import merge, parse_dataset_specs
 
 ASPIRIN = "CC(=O)OC1=CC=CC=C1C(=O)O"
 CAFFEINE = "CN1C=NC2=C1C(=O)N(C(=O)N2C)C"

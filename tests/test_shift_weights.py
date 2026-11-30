@@ -4,7 +4,7 @@
 import numpy as np
 import pytest
 
-from data_tools.shift_weights import (
+from selenocysteine.data_tools.shift_weights import (
     effective_sample_size,
     importance_weights,
     shift_weights,

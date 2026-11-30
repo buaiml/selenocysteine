@@ -12,10 +12,10 @@ import polars as pl
 import pytest
 from polars.testing import assert_frame_equal
 
-from data_tools.datasets import challenge
-import models
-import models.oof as oof
-from models.oof import (
+from selenocysteine.data_tools.datasets import challenge
+from selenocysteine import models
+import selenocysteine.models.oof as oof
+from selenocysteine.models.oof import (
     _file_sha256,
     _generate_fold_predictions,
     _make_run_id,
@@ -29,7 +29,7 @@ from models.oof import (
 
 @pytest.mark.parametrize("use_alias", [False, True])
 def test_cli_accepts_checkpoint_input(tmp_path, monkeypatch, use_alias):
-    from representations.foundation_alias import set_alias
+    from selenocysteine.representations.foundation_alias import set_alias
 
     monkeypatch.chdir(tmp_path)
     checkpoint = tmp_path / "weights.pt"
@@ -39,7 +39,7 @@ def test_cli_accepts_checkpoint_input(tmp_path, monkeypatch, use_alias):
     calls = []
     monkeypatch.setattr(oof, "run_oof", lambda **kwargs: calls.append(kwargs))
     monkeypatch.setattr(sys, "argv", [
-        "python -m models.oof", "--data-path", "data.csv", "--folds-path", "folds.csv",
+        "python -m selenocysteine.models.oof", "--data-path", "data.csv", "--folds-path", "folds.csv",
         "--model-name", "decision_tree", "--model-id", "tree",
         "--input-names", name, "--output-dir", "run", "--cache-dir", "features",
     ])
@@ -50,7 +50,7 @@ def test_cli_accepts_checkpoint_input(tmp_path, monkeypatch, use_alias):
 
 @pytest.mark.parametrize("change", ["unchanged", "contents", "alias"])
 def test_oof_checkpoint_resume(tmp_path, monkeypatch, loader_tables, change):
-    from representations.foundation_alias import set_alias
+    from selenocysteine.representations.foundation_alias import set_alias
 
     monkeypatch.chdir(tmp_path)
     checkpoint = tmp_path / "weights.pt"
@@ -1985,7 +1985,7 @@ def test_cli_forwards_valid_arguments(tmp_path: Path, monkeypatch) -> None:
 
     monkeypatch.setattr(oof, "run_oof", fake_run_oof)
     monkeypatch.setattr(sys, "argv", [
-        "python -m models.oof",
+        "python -m selenocysteine.models.oof",
         "--data-path", str(tmp_path / "data.csv"),
         "--folds-path", str(tmp_path / "folds.csv"),
         "--model-name", "decision_tree",
@@ -2017,7 +2017,7 @@ def test_cli_rejects_malformed_model_params_json(monkeypatch, capsys, tmp_path) 
 
     monkeypatch.setattr(oof, "run_oof", fake_run_oof)
     monkeypatch.setattr(sys, "argv", [
-        "python -m models.oof",
+        "python -m selenocysteine.models.oof",
         "--data-path", str(tmp_path / "data.csv"),
         "--folds-path", str(tmp_path / "folds.csv"),
         "--model-name", "decision_tree",
@@ -2044,7 +2044,7 @@ def test_cli_rejects_non_object_model_params(monkeypatch, capsys, tmp_path) -> N
 
     monkeypatch.setattr(oof, "run_oof", fake_run_oof)
     monkeypatch.setattr(sys, "argv", [
-        "python -m models.oof",
+        "python -m selenocysteine.models.oof",
         "--data-path", str(tmp_path / "data.csv"),
         "--folds-path", str(tmp_path / "folds.csv"),
         "--model-name", "decision_tree",
@@ -2080,7 +2080,7 @@ def test_cli_rejects_unknown_model_or_feature(
 
     monkeypatch.setattr(oof, "run_oof", fake_run_oof)
     monkeypatch.setattr(sys, "argv", [
-        "python -m models.oof",
+        "python -m selenocysteine.models.oof",
         "--data-path", str(tmp_path / "data.csv"),
         "--folds-path", str(tmp_path / "folds.csv"),
         "--model-name", model_name,
@@ -2124,7 +2124,7 @@ def test_cli_requires_feature_model_flags(
     monkeypatch.setattr(oof, "run_oof", fake_run_oof)
 
     argv = [
-        "python -m models.oof",
+        "python -m selenocysteine.models.oof",
         "--data-path", str(tmp_path / "data.csv"),
         "--folds-path", str(tmp_path / "folds.csv"),
         "--model-name", "decision_tree",

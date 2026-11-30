@@ -4,8 +4,8 @@ import numpy as np
 import polars as pl
 import pytest
 
-from data_tools.inputs import INPUT_REGISTRY
-from representations.avalon import AvalonFingerprint, CountAvalonFingerprint
+from selenocysteine.data_tools.inputs import INPUT_REGISTRY
+from selenocysteine.representations.avalon import AvalonFingerprint, CountAvalonFingerprint
 
 SMILES = ["CCO", "c1ccccc1", "CC(=O)Oc1ccccc1C(=O)O"]
 

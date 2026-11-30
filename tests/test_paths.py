@@ -1,7 +1,7 @@
 import importlib
 from pathlib import Path
 
-import data_tools.paths as paths
+import selenocysteine.data_tools.paths as paths
 
 
 def _reload(monkeypatch, tmp_path, env_text=None, **env):

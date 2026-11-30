@@ -5,8 +5,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from data_tools import leaderboard_lit
-from data_tools.leaderboard_lit import (
+from selenocysteine.data_tools import leaderboard_lit
+from selenocysteine.data_tools.leaderboard_lit import (
     GitTarget,
     TooLarge,
     clone,

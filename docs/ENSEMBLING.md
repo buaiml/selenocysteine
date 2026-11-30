@@ -2,11 +2,11 @@
 
 *Draft.*
 
-`run` ensembles across folds, seeds, models and inputs. Everything below needs `--nfolds`
+`se run` ensembles across folds, seeds, models and inputs. Everything below needs `--nfolds`
 except plain averaging.
 
 ```bash
-run --models ridge random_forest lightgbm --input morgan --input rdkit \
+se run --models ridge random_forest lightgbm --input morgan --input rdkit \
     --nfolds 5 --cv-split scaffold --nseeds 3 --ensemble nnls \
     --folds-out results/folds_scaffold5.csv
 ```

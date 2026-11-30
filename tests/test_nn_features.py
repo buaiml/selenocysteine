@@ -4,16 +4,16 @@ import numpy as np
 import polars as pl
 import pytest
 
-from data_tools.inputs import (
+from selenocysteine.data_tools.inputs import (
     INPUT_REGISTRY,
     SUPERVISED_INPUT_REGISTRY,
     featurize,
     is_known_input,
     is_supervised_input,
 )
-from models.utils import oof_baseline
-from representations.base import Supervision
-from representations.nn_features import (
+from selenocysteine.models.utils import oof_baseline
+from selenocysteine.representations.base import Supervision
+from selenocysteine.representations.nn_features import (
     NNOptions,
     NeighbourLabelFeatures,
     _sim_cache_key,
@@ -98,7 +98,7 @@ def test_featurize_refuses_to_build_it_without_a_candidate_pool():
 
 def test_the_top_k_block_is_sorted_so_the_weights_match_their_neighbours():
     """np.argpartition leaves its block unsorted, so weight i would pair with neighbour j."""
-    from representations.nn_features import _top_k
+    from selenocysteine.representations.nn_features import _top_k
 
     rng = np.random.default_rng(0)
     similarity = rng.random((7, 40))
@@ -165,7 +165,7 @@ def test_a_validation_rows_features_ignore_its_own_folds_labels():
 
 def test_evaluate_rebuilds_the_block_per_fold_from_the_other_folds_only(tmp_path, monkeypatch):
     """The evaluate-models wiring: fold k's pool is the training rows outside fold k."""
-    from models import evaluate
+    from selenocysteine.models import evaluate
 
     targets = evaluate._scored_targets()
     train = pl.DataFrame({"SMILES": POOL_SMILES, **{t: POOL_LABELS for t in targets}})
@@ -285,7 +285,7 @@ def test_the_similarity_cache_is_keyed_on_the_molecule_set_and_the_space():
 
 
 def test_a_cached_matrix_is_reused_and_a_changed_set_or_space_is_not(tmp_path, monkeypatch):
-    import representations.nn_features as module
+    import selenocysteine.representations.nn_features as module
 
     universe = sorted(set(POOL_SMILES))
     first, _ = similarity_matrix(universe, BITS, tmp_path)

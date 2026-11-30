@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-from models import nn_support
-from models.nn_support import (
+from selenocysteine.models import nn_support
+from selenocysteine.models.nn_support import (
     DEFAULT_K,
     NEAR_IDENTITY,
     Shape,

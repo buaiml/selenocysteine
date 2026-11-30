@@ -9,10 +9,10 @@ import polars as pl
 import pytest
 from polars.testing import assert_frame_equal
 
-from data_tools.datasets import challenge
-import models
-import models.validation as validation
-from models.validation import (
+from selenocysteine.data_tools.datasets import challenge
+from selenocysteine import models
+import selenocysteine.models.validation as validation
+from selenocysteine.models.validation import (
     validation_prediction,
 )
 

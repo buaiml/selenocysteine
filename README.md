@@ -1,4 +1,4 @@
-# Felina
+# Selenocysteine
 
 A framework for faster iteration on small molecule property blind challenges.
 
@@ -24,45 +24,45 @@ no manual effort, nothing else to edit. `ls src/data_tools/dataset_defs` to see 
 [docs/ADDING_DATA.md](docs/ADDING_DATA.md).
 
 ```bash
-data list                  # every known dataset, status, rows, size, what it trains as
-data fetch NAME            # fetch and derive it (or `all`); --redownload goes back to the source
-data remove NAME           # delete the downloaded files, not the definition
-data alias NAME ALIAS      # short alias, stored in data-alias.csv
+se data list                  # every known dataset, status, rows, size, what it trains as
+se data fetch NAME            # fetch and derive it (or `all`); --redownload goes back to the source
+se data remove NAME           # delete the downloaded files, not the definition
+se data alias NAME ALIAS      # short alias, stored in data-alias.csv
 ```
 
 ## Looking at the chemistry
 
 ```bash
-data explore test          # Butina clusters, their medoids, and what separates them
+se data explore test          # Butina clusters, their medoids, and what separates them
                            # plus, where the table has labels, whether neighbours' labels transfer
-data compare train test    # separability, distance, overlap, coverage and the features behind them
+se data compare train test    # separability, distance, overlap, coverage and the features behind them
 ```
 
 More in [docs/DATA_EXPLORATION.md](docs/DATA_EXPLORATION.md).
 
 ## Training models
 
-`run` is the main entry point: standardization, splitting, cross-validation, ensembling,
+`se run` is the main entry point: standardization, splitting, cross-validation, ensembling,
 recalibration and export. Representations and models are listed in
 [docs/MODELS_AND_DESCRIPTORS.md](docs/MODELS_AND_DESCRIPTORS.md); every flag is in
 [docs/RUN.md](docs/RUN.md).
 
 ```bash
-run                                          # RDKit descriptors, xgboost
-run --input morgan --models xgboost lightgbm # two models on one representation
-run --input morgan --input rdkit --models xgboost   # morgan vs rdkit, separate tables
-run --input morgan rdkit --models xgboost    # one model given both, hstacked
-run --split butina                           # a different validation split
+se run                                          # RDKit descriptors, xgboost
+se run --input morgan --models xgboost lightgbm # two models on one representation
+se run --input morgan --input rdkit --models xgboost   # morgan vs rdkit, separate tables
+se run --input morgan rdkit --models xgboost    # one model given both, hstacked
+se run --split butina                           # a different validation split
 ```
 
 ## Foundation models
 
 ```bash
-fm list                                          # every model: weights on disk, embedding coverage, fine-tunes
-fm training-runs                                 # every training run: what it was given, its alias, its weights
-fm train --model chemeleon --datasets challenge  # fine-tune on exactly the datasets you list
-fm embed --model unimol                          # embed train+test, cached per molecule
-fm alias results/unimol/best/model_0.pth run7    # name a weights path, usable as unimol[run7]
+se fm list                                          # every model: weights on disk, embedding coverage, fine-tunes
+se fm training-runs                                 # every training run: what it was given, its alias, its weights
+se fm train --model chemeleon --datasets challenge  # fine-tune on exactly the datasets you list
+se fm embed --model unimol                          # embed train+test, cached per molecule
+se fm alias results/unimol/best/model_0.pth run7    # name a weights path, usable as unimol[run7]
 ```
 
 More in [docs/FOUNDATION_MODELS.md](docs/FOUNDATION_MODELS.md).
@@ -73,9 +73,9 @@ Every representation is cached per molecule, so a molecule is featurized once ac
 and model.
 
 ```bash
-rep list                   # what is cached, and how complete
-rep embed chemeleon morgan # fill the cache (or `all`)
-rep stats all              # score the embeddings: probe R2, neighbour recall, rank, roughness, shift
+se rep list                   # what is cached, and how complete
+se rep embed chemeleon morgan # fill the cache (or `all`)
+se rep stats all              # score the embeddings: probe R2, neighbour recall, rank, roughness, shift
 ```
 
 More in [docs/MODELS_AND_DESCRIPTORS.md](docs/MODELS_AND_DESCRIPTORS.md).
@@ -83,7 +83,7 @@ More in [docs/MODELS_AND_DESCRIPTORS.md](docs/MODELS_AND_DESCRIPTORS.md).
 ## Ensembling
 
 ```bash
-run --input rdkit --input morgan --models xgboost tabpfn --nfolds 3 --ensemble nnls
+se run --input rdkit --input morgan --models xgboost tabpfn --nfolds 3 --ensemble nnls
 ```
 
 Stackers, filters, deduplication and recalibration: [docs/ENSEMBLING.md](docs/ENSEMBLING.md).
@@ -91,8 +91,8 @@ Stackers, filters, deduplication and recalibration: [docs/ENSEMBLING.md](docs/EN
 ## Plots
 
 ```bash
-run --plots train-test heldout-skew --plots-terminal
-plot predictions.csv                     # redraw from a saved export
+se run --plots train-test heldout-skew --plots-terminal
+se plot predictions.csv                     # redraw from a saved export
 ```
 
 More in [docs/PLOTTING.md](docs/PLOTTING.md).
@@ -100,8 +100,8 @@ More in [docs/PLOTTING.md](docs/PLOTTING.md).
 ## Predicting the blinded set
 
 ```bash
-run --predict-blind        # one CSV per (model, input) in the run folder
-run --unblinded            # score against released labels once they exist
+se run --predict-blind        # one CSV per (model, input) in the run folder
+se run --unblinded            # score against released labels once they exist
 ```
 
 ## Leaderboard
@@ -109,20 +109,20 @@ run --unblinded            # score against released labels once they exist
 Once submissions are live, snapshot the leaderboard and pull every linked method report and repo:
 
 ```bash
-leaderboard download
-leaderboard scrape --fetch
+se leaderboard download
+se leaderboard scrape --fetch
 ```
 
 More in [docs/LEADERBOARD.md](docs/LEADERBOARD.md).
 
 ## Logging
 
-Every `run` and `fm train` run gets its own folder under `results/runs/` holding its command,
+Every `se run` and `se fm train` run gets its own folder under `results/runs/` holding its command,
 git commit, log, tables and exports.
 
 ```bash
-logs list
-logs show RUN_ID
+se logs list
+se logs show RUN_ID
 ```
 
 More in [docs/LOGGING.md](docs/LOGGING.md).
@@ -145,9 +145,9 @@ Paths default to this repo. Set them elsewhere — an external drive, say — by
 **All fine-tuned weights go under `RESULTS_FOLDER`, which grows fast.**
 
 ```bash
-DATA_FOLDER=/external/felina/data
-FEATURE_FOLDER=/external/felina/data/features
-RESULTS_FOLDER=/external/felina/results
+DATA_FOLDER=/external/selenocysteine/data
+FEATURE_FOLDER=/external/selenocysteine/data/features
+RESULTS_FOLDER=/external/selenocysteine/results
 CHALLENGE_URL=openadmet/cyp-challenge
 # HF_TOKEN=...   # faster model downloads
 ```

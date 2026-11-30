@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from models.run_log import changed_flags, list_runs, main, run_log
+from selenocysteine.models.run_log import changed_flags, list_runs, main, run_log
 
 
 def _parser():
@@ -64,7 +64,7 @@ def test_list_runs_filters(tmp_path, capsys):
 
 def test_print_split_routes_terminal_and_log(tmp_path):
     script = (
-        "import sys; from pathlib import Path; from models.run_log import print_split, run_log\n"
+        "import sys; from pathlib import Path; from selenocysteine.models.run_log import print_split, run_log\n"
         "with run_log('eval', {}, runs_dir=Path(sys.argv[1])):\n"
         "    print('shared', flush=True)\n"
         "    print_split('short\\u2026\\n', 'full name\\n')\n"
@@ -88,7 +88,7 @@ def test_run_gets_its_own_folder(tmp_path):
 
 
 def test_migrate_moves_flat_logs_and_keeps_ids(tmp_path):
-    from models.run_log import migrate_flat_logs
+    from selenocysteine.models.run_log import migrate_flat_logs
 
     flat = tmp_path / "0001__eval__models=ridge.log"
     flat.write_text("# run: 0001\n# ---\nold output\n# finished: x status=ok duration=3s\n")
@@ -108,7 +108,7 @@ def test_migrate_moves_flat_logs_and_keeps_ids(tmp_path):
 def test_clean_interrupt_reports_one_line(tmp_path):
     script = (
         "import sys; from pathlib import Path\n"
-        "from models.run_log import clean_interrupt, run_log\n"
+        "from selenocysteine.models.run_log import clean_interrupt, run_log\n"
         "with clean_interrupt('evaluate-models'):\n"
         "    with run_log('eval', {}, runs_dir=Path(sys.argv[1])):\n"
         "        raise KeyboardInterrupt\n"

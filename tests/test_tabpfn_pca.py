@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-from models.TabPFN import WIDE_FEATURES, TabPFN
-from models.hyperparams import parse_model_spec
+from selenocysteine.models.TabPFN import WIDE_FEATURES, TabPFN
+from selenocysteine.models.hyperparams import parse_model_spec
 
 
 class _Recorder:

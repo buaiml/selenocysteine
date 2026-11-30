@@ -4,11 +4,11 @@ import numpy as np
 import polars as pl
 import pytest
 
-import models
-from models.stack import fit_nnls_stack
-import models.oof as oof
+from selenocysteine import models
+from selenocysteine.models.stack import fit_nnls_stack
+import selenocysteine.models.oof as oof
 from polars.testing import assert_frame_equal
-from data_tools.datasets import challenge
+from selenocysteine.data_tools.datasets import challenge
 
 @pytest.fixture
 def load_oof_fixture(monkeypatch: pytest.MonkeyPatch):
