@@ -1,6 +1,12 @@
 # Third-party notices
 
-## Jackson Burns, OpenADMET CYP Inhibition Blind Challenge submission
+## OpenADMET CYP Inhibition Blind Challenge submissions
+
+Everything in this section comes from other entrants in the OpenADMET CYP Inhibition Blind Challenge,
+whose code and method reports were published through the leaderboard Space `openadmet/cyp-challenge`.
+Two blocks are ported code; the rest are ideas taken from written method reports.
+
+### Jackson Burns — `nn_features`
 
 - Source: https://github.com/JacksonBurns/cyp-challenge (commit `4e06e9b72b5000ddedb299fb8c99481688d2e198`)
 - Used in: `src/representations/nn_features.py` (ported from `src/run_regression.py`, the
@@ -49,7 +55,7 @@ or source, so no license text is reproduced here. It was taken to be MIT-license
 of the brief that requested this port; that should be confirmed with the author before this
 code is redistributed.
 
-## Lizard Wizard Gizzard, OpenADMET CYP Inhibition Blind Challenge submission
+### Lizard Wizard Gizzard — `cyp_mech_v1`
 
 - Source: https://github.com/doctawho42/CYPChallenge (commit `bf018b8311c5e7804674384aa5cc16b6c93db94b`)
 - Used in: `src/representations/cyp_mech.py` (ported from `src/feats.py` and `src/pka.py`)
@@ -60,7 +66,7 @@ code is redistributed.
   dimorphite-dl 2.x API. Output verified identical to the original `mech_block` plus
   `dimorphite_charge` on a test panel.
 
-The original license text follows.
+The `CYPChallenge` license text follows.
 
 ---
 
@@ -85,6 +91,17 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+### Method ideas from other entrants' reports
+
+Taken from published method reports, as ideas rather than code. No code was copied, so no license
+applies, but the ideas are theirs.
+
+- `src/data_tools/standardization.py`, `advanced` mode — the RDKit `Cleanup` → `FragmentParent` →
+  `Uncharger` standardization chain, from the method reports of **Preservea** and **OstarkovSN**.
+- `src/data_tools/standardization.py`, `tautomer` mode — tautomer canonicalization before
+  featurization, from the method reports of **elliotsmithlover3000**, **HBI** (used for blind-set
+  exclusion) and **Shorku** (lowest-energy form).
 
 ## Pretrained model weights
 
@@ -116,7 +133,7 @@ repository; each is fetched from its author's release.
   an all-NaN row, and the checkpoint is cached under `CHEMPROP_HOME`.
 
 This is a separate artifact from the `nn_features` port credited at the top of this file, which comes
-from the same author's OpenADMET CYP Inhibition Blind Challenge entry.
+from the same author's challenge entry, credited at the top of this file.
 
 ### Monroe
 
@@ -184,22 +201,6 @@ itself, and `motif-report` refuses to emit a motif without one. The sources, col
 Five columns are flagged in the table as `EXTRAPOLATION, not directly sourced` (thiazole/oxazole,
 pyrimidine, the aliphatic-amine grouping, TPSA and fraction Csp3). Those are this project's
 extensions of the cited papers, not findings in them, and are labelled as such wherever they appear.
-
-## Method ideas from other challenge submissions
-
-Taken from published method reports of other entrants, as ideas rather than code. No code was copied,
-so no license applies, but the ideas are theirs. All of the entrants below competed in the **OpenADMET
-CYP Inhibition Blind Challenge** (leaderboard Space `openadmet/cyp-challenge`), where their method
-reports were published; that is also the challenge the two ported submissions at the top of this file
-come from.
-
-- `src/data_tools/standardization.py`, `advanced` mode — the RDKit `Cleanup` → `FragmentParent` →
-  `Uncharger` standardization chain, from the method reports of **Preservea** and **OstarkovSN**
-  (OpenADMET CYP Inhibition Blind Challenge entrants).
-- `src/data_tools/standardization.py`, `tautomer` mode — tautomer canonicalization before
-  featurization, from the method reports of **elliotsmithlover3000**, **HBI** (used for blind-set
-  exclusion) and **Shorku** (lowest-energy form), all OpenADMET CYP Inhibition Blind Challenge
-  entrants.
 
 ## Libraries
 
