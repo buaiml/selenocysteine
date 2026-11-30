@@ -61,7 +61,7 @@ fm train --model chemprop --pretrain tdc_hlm --finetune challenge pubchem:CYP1A2
 ```
 
 `--datasets` takes any name from `fm train --list-datasets` (`challenge`, `pubchem`,
-`bindingdb`, `tdi`, `tdc_hlm`, ...), as `NAME[:TARGET,TARGET]`; heads are named
+`bindingdb`, `tdi`, `tdc_hlm`, ...), as a bare `NAME` or `NAME:TARGET,TARGET`; heads are named
 `{target}-{source}`. Only what you list is trained on: `--datasets challenge` is the
 challenge labels alone, `--datasets challenge pubchem` is both, and `--datasets pubchem`
 is the auxiliary data alone. The challenge data is still loaded in every case,
