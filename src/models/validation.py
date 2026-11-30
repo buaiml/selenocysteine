@@ -13,9 +13,9 @@ from scipy.cluster.hierarchy import fcluster, linkage
 from scipy.spatial.distance import squareform
 
 from data_tools.datasets import challenge
-from data_tools.inputs import INPUT_REGISTRY, featurize, is_known_input
+from data_tools.inputs import INPUT_REGISTRY, featurize, is_known_input, is_supervised_input
 from models.hyperparams import build_model, parse_model_spec
-from models.utils import drop_nan_rows
+from models.utils import drop_nan_rows, label_supervision
 
 
 def validation_prediction(
@@ -156,8 +156,17 @@ def validation_prediction(
             if not observed.any():
                 raise ValueError(f"{name}/{target} has no observed labels")
 
-    train_features = featurize(train_df, input_names, cache_dir)
-    val_features = featurize(val_df, input_names, cache_dir)
+    # Label-based inputs borrow labels only from the training split; the validation rows are candidates
+    # for nothing. The universe spans both so the similarity matrix is cached once for the whole run.
+    extra = {}
+    if any(is_supervised_input(name) for name in input_names):
+        extra["supervision"] = label_supervision(
+            train_df, targets,
+            train_df["SMILES"].to_list() + val_df["SMILES"].to_list(),
+            input_names, cache_dir,
+        )
+    train_features = featurize(train_df, input_names, cache_dir, **extra)
+    val_features = featurize(val_df, input_names, cache_dir, **extra)
 
     for name, features, df in [
         ("training", train_features, train_df),

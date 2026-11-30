@@ -14,7 +14,7 @@ from rich.markup import escape
 from rich.table import Table
 
 from data_tools import standardization
-from data_tools.inputs import INPUT_REGISTRY, featurize, is_known_input
+from data_tools.inputs import INPUT_REGISTRY, featurize, is_known_input, is_supervised_input
 from data_tools.datasets import challenge
 from data_tools.load import load_data, load_test, load_train, test_file, train_file
 from representations.embedding_metrics import evaluate_embedding, evaluate_shift, fingerprint_shift
@@ -136,6 +136,19 @@ def _fmt(value: float, digits: int = 3) -> str:
     return "[dim]n/a[/]" if value is None or not np.isfinite(value) else f"{value:.{digits}f}"
 
 
+def _reject_supervised(names: list[str], action: str) -> None:
+    """Exit on a label-based input: this CLI has no fold to hold out, so it cannot build one honestly."""
+    supervised = [n for n in names if is_supervised_input(n)]
+    if supervised:
+        print(
+            f"Cannot {action} {supervised}: these are built from the training labels and a fold split, "
+            "so they have no fold-independent cached form. Use them through `evaluate-models --input`, "
+            "which holds a fold out for them.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+
 def _evaluate(args: argparse.Namespace) -> None:
     """Score embeddings on a train/val split: embedding quality plus train-to-val distance."""
     names = list(INPUT_REGISTRY) if args.evaluate == ["all"] else args.evaluate
@@ -143,6 +156,7 @@ def _evaluate(args: argparse.Namespace) -> None:
     if unknown:
         print(f"Unknown representation(s): {unknown}. Available: {list(INPUT_REGISTRY)} or chemprop[/path]", file=sys.stderr)
         sys.exit(1)
+    _reject_supervised(names, "score")
 
     train_df, val_df = load_data(
         split_type=args.split,
@@ -344,6 +358,7 @@ def _run() -> None:
         if unknown:
             print(f"Unknown representation(s): {unknown}. Available: {list(INPUT_REGISTRY)} or chemprop[/path], unimol[/path], atom_jepa[/path] or monroe[/path]", file=sys.stderr)
             sys.exit(1)
+        _reject_supervised(names, "embed")
         molecules = _molecules(args.data_dir)
         console.print(f"Embedding {len(molecules)} train+test molecules")
         for name in names:

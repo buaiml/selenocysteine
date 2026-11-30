@@ -24,7 +24,7 @@ from tqdm import tqdm
 
 from data_tools import standardization
 from data_tools.datasets import challenge
-from data_tools.inputs import INPUT_REGISTRY, featurize, is_known_input
+from data_tools.inputs import INPUT_REGISTRY, featurize, is_known_input, is_supervised_input
 from data_tools.load import cv_folds, load_data
 from models import REGISTRY, CYPModel, dimred
 from models.hyperparams import ModelSpec, parse_model_spec
@@ -34,7 +34,7 @@ from models.center_spread import center_spread, load_targets
 from models.plots import PLOT_KINDS, show_terminal, write_files
 from models.recalibrate import apply_affine, recalibrate
 from models.run_log import changed_flags, clean_interrupt, print_split, run_log
-from models.utils import drop_nan_rows, zero_nonfinite_features
+from models.utils import drop_nan_rows, label_supervision, zero_nonfinite_features
 from data_tools.paths import DATA_DIR, FEATURE_DIR
 
 def _scored_targets() -> list[str]:
@@ -307,11 +307,18 @@ def _fold_views(
     X_blind: np.ndarray | None,
     folds: np.ndarray | None,
     reduce: Callable[[np.ndarray, np.ndarray], dimred.Reducer] | None = None,
+    label_features: dict[int | None, dict[str, np.ndarray | None]] | None = None,
 ) -> list[dict]:
     """The matrices each fold's models fit on and predict, one dict per fold (one without folds).
 
     `reduce`, for supervised --dimred, is fit on each fold's training rows and labels only and then
     applied to every matrix that fold's models see, so a held-out fold's labels never shape its features.
+
+    `label_features` carries a supervised input's columns, which are rebuilt per fold from a candidate
+    pool that excludes that fold, so they cannot be computed once outside this loop like everything
+    else. Each fold's entry holds "train"/"val"/"blind" blocks aligned with X_train/X_val/X_blind, and
+    is appended after any reduction: these columns are few and already meaningful, so reducing them
+    alongside the base features would only dilute them.
     """
     views = []
     for k in ([None] if folds is None else np.unique(folds).tolist()):
@@ -325,8 +332,62 @@ def _fold_views(
             for key in ("X_fit", "X_val", "X_blind", "X_holdout"):
                 if view[key] is not None:
                     view[key] = reducer.transform(view[key])
+        if label_features is not None:
+            block = label_features[k]
+            holdout_rows = None if k is None else folds == k
+            appended = {
+                "X_fit": block["train"][fit_rows], "X_val": block["val"], "X_blind": block["blind"],
+                "X_holdout": None if holdout_rows is None else block["train"][holdout_rows],
+            }
+            for key, columns in appended.items():
+                if view[key] is not None and columns is not None:
+                    view[key] = np.hstack([view[key], columns])
         views.append(view)
     return views
+
+
+def _label_feature_blocks(
+    input_names: list[str],
+    train_df: pl.DataFrame,
+    val_df: pl.DataFrame,
+    blind_df: pl.DataFrame | None,
+    folds: np.ndarray | None,
+    cache_dir: Path,
+    base_label: str,
+    baseline_inputs: list[str],
+) -> dict[int | None, dict[str, np.ndarray | None]]:
+    """One block of label-based features per fold: train, validation and blind rows.
+
+    Fold k's candidate pool is the training rows outside fold k, so a row's own fold never
+    lends it a label; without --nfolds the pool is the whole train split and only the query
+    itself (and its structural twins) is withheld. The residuals those features are built
+    from are measured against a baseline fitted out of fold *within* the pool, using
+    `baseline_inputs` (this input set's non-label members), so a neighbour's residual is
+    never its own fitted value. Every block carries all of the challenge's scored targets,
+    not just the ones being evaluated, so a model for one scored target can still read what a
+    neighbour did on another. The validation and blind rows are never candidates for anyone.
+    """
+    targets = tuple(_scored_targets())
+    universe = train_df["SMILES"].to_list() + val_df["SMILES"].to_list()
+    if blind_df is not None:
+        universe += blind_df["SMILES"].to_list()
+    blocks: dict[int | None, dict[str, np.ndarray | None]] = {}
+    for k in ([None] if folds is None else np.unique(folds).tolist()):
+        keep = None if folds is None else folds != k
+        pool = train_df if keep is None else train_df.filter(pl.Series("fold", keep))
+        supervision = label_supervision(
+            pool, targets, universe, baseline_inputs, cache_dir,
+            folds=None if keep is None else folds[keep],
+        )
+        tag = base_label if k is None else f"{base_label} fold {k}"
+        block: dict[str, np.ndarray | None] = {}
+        for role, df in (("train", train_df), ("val", val_df), ("blind", blind_df)):
+            block[role] = None if df is None else zero_nonfinite_features(
+                featurize(df, input_names, cache_dir, supervision=supervision),
+                f"{role}/{tag}", df["SMILES"].to_list(),
+            )
+        blocks[k] = block
+    return blocks
 
 
 def _fit_members(
@@ -997,7 +1058,11 @@ def main() -> None:
         action="append",
         help="Input featurization(s) to use (hstacked if multiple), or 'all' to evaluate each registered "
         "input on its own. Repeat the flag to evaluate several input sets separately, "
-        f"e.g. --input xtb_solv_v1 --input chemeleon. Default: rdkit. Available: {list(INPUT_REGISTRY.keys())}",
+        f"e.g. --input xtb_solv_v1 --input chemeleon. Default: rdkit. Available: {list(INPUT_REGISTRY.keys())}, "
+        "plus nn_features (neighbour-residual columns, rebuilt per fold from the labels outside it; takes "
+        "options as nn_features[space=rdkit,k=10,power=2,identity=block]). nn_features is not part of 'all' "
+        "because it is a bolt-on, not a standalone representation: hstack it, as --input rdkit nn_features, "
+        "and drop it again to ablate it",
     )
     parser.add_argument(
         "--correlation",
@@ -1398,17 +1463,26 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, run_dir: Pat
 
     for input_names in input_sets:
         base_label = " + ".join(input_names)
-        # Features don't depend on the target or the reduction, so compute once and reuse.
+        # Label-based inputs depend on which fold is held out, so they cannot join the rest here;
+        # _label_feature_blocks rebuilds them once per fold and _fold_views appends them.
+        label_inputs = [n for n in input_names if is_supervised_input(n)]
+        plain_inputs = [n for n in input_names if not is_supervised_input(n)]
+        label_blocks = None
+        if label_inputs:
+            label_blocks = _label_feature_blocks(
+                label_inputs, train_df, val_df, blind_df, folds, cache_dir, base_label, plain_inputs,
+            )
+        # The rest don't depend on the target, the fold or the reduction, so compute once and reuse.
         base_train = zero_nonfinite_features(
-            featurize(train_df, input_names, cache_dir), f"train/{base_label}", train_df["SMILES"].to_list(),
+            featurize(train_df, plain_inputs, cache_dir), f"train/{base_label}", train_df["SMILES"].to_list(),
         )
         base_val = zero_nonfinite_features(
-            featurize(val_df, input_names, cache_dir), f"val/{base_label}", val_df["SMILES"].to_list(),
+            featurize(val_df, plain_inputs, cache_dir), f"val/{base_label}", val_df["SMILES"].to_list(),
         )
         base_blind = None
         if blind_df is not None:
             base_blind = zero_nonfinite_features(
-                featurize(blind_df, input_names, cache_dir), f"blind/{base_label}", blind_df["SMILES"].to_list(),
+                featurize(blind_df, plain_inputs, cache_dir), f"blind/{base_label}", blind_df["SMILES"].to_list(),
             )
         for reduction in reductions:
             # Each reduction is its own input, labelled "<inputs> :: <spec>", scored and ensembled alongside the rest.
@@ -1458,7 +1532,11 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, run_dir: Pat
                 ):
                     misaligned.add(target)
                 # Reduced once per target and fold, then shared by every model class and seed.
-                views = _fold_views(X_train, y_train, X_val, blind_features, fold_ids, reduce)
+                masked_blocks = None if label_blocks is None else {
+                    k: {"train": b["train"][train_mask], "val": b["val"][val_mask], "blind": b["blind"]}
+                    for k, b in label_blocks.items()
+                }
+                views = _fold_views(X_train, y_train, X_val, blind_features, fold_ids, reduce, masked_blocks)
 
                 def collector(model_name: str):
                     """Queue one CSV row per molecule for a fitted model, on its fit rows and its held-out fold."""

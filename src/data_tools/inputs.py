@@ -35,6 +35,9 @@ from representations.monroe import cache_prefix as monroe_cache_prefix
 from representations.monroe import parse_spec as parse_monroe_spec
 from representations.cyp_mech import CYPMechanisticBlock
 from representations.cyp_xtb import XTBElectronic, XTBSolvation
+from representations.base import Supervision, SupervisedRepresentation
+from representations.nn_features import NeighbourLabelFeatures
+from representations.nn_features import parse_spec as parse_nn_spec
 from data_tools.paths import FEATURE_DIR
 from data_tools.standardization import changed as _changed
 from data_tools.standardization import get_mode, standardize_many
@@ -168,6 +171,62 @@ INPUT_REGISTRY: dict[str, Callable[[pl.DataFrame], np.ndarray]] = {
 }
 
 
+# --- supervised inputs -------------------------------------------------------------------------------------
+# Representations built from the training labels, which therefore depend on the fold being held out. They are
+# kept out of INPUT_REGISTRY and out of the on-disk feature cache on purpose: that cache is content-addressed
+# by SMILES alone, so one cached row would be served to every fold and every fold's labels would reach every
+# other fold's features. `featurize` refuses to compute one without a `supervision=` naming this fold's
+# candidate pool, which is what makes the leak structurally unavailable rather than merely documented.
+SUPERVISED_INPUT_REGISTRY: dict[str, Callable[..., SupervisedRepresentation]] = {
+    NeighbourLabelFeatures.name: NeighbourLabelFeatures,
+}
+
+
+def is_supervised_input(name: str) -> bool:
+    """True for a label-based input such as `nn_features` or `nn_features[k=5]`."""
+    return parse_nn_spec(name) is not None
+
+
+def _supervised_one(
+    df: pl.DataFrame,
+    input_name: str,
+    cache_dir: Path,
+    supervision: Supervision,
+    standardization: str | None = None,
+) -> np.ndarray:
+    """Return one supervised input's features for df against `supervision`'s candidate pool.
+
+    Query, pool and universe SMILES all go through the same standardization mode, so the
+    pool a query is compared against is spelled the way the query is. Nothing is written
+    to the SMILES-keyed feature cache; the representation caches its own fold-independent
+    intermediates (the similarity matrix, the identity keys) under `cache_dir` instead.
+    """
+    options = parse_nn_spec(input_name)
+    if options is None:
+        raise ValueError(f"Input {input_name!r} is not a supervised input")
+    if "SMILES" not in supervision.pool.columns:
+        raise ValueError(f"Input {input_name!r}: the candidate pool needs a SMILES column")
+    missing = [t for t in supervision.targets if t not in supervision.pool.columns]
+    if missing:
+        raise ValueError(f"Input {input_name!r}: the candidate pool is missing target column(s) {missing}")
+
+    queries = standardize_many(df["SMILES"].to_list(), standardization)
+    pool = supervision.pool.with_columns(
+        pl.Series("SMILES", standardize_many(supervision.pool["SMILES"].to_list(), standardization))
+    )
+    universe = tuple(standardize_many(supervision.universe, standardization))
+    representation = NeighbourLabelFeatures(options, cache_dir=cache_dir)
+    return representation.transform(
+        pl.Series("SMILES", queries),
+        Supervision(
+            pool=pool,
+            targets=tuple(supervision.targets),
+            universe=universe,
+            baseline=supervision.baseline,
+        ),
+    )
+
+
 # Registered inputs whose cache file is not named after the input: the name stays `unimol`, but the rows an
 # encoder writes are its own, so the Uni-Mol v2 cache must not be read as the v1 one left under data/features/unimol.*.
 _CACHE_STEMS = {_unimol.name: UNIMOL_PRETRAINED_CACHE_STEM}
@@ -201,9 +260,10 @@ def _stem_for_spec(input_name: str, prefix: str, exact: Callable[[str], str], ca
 
 
 def is_known_input(name: str) -> bool:
-    """True for a registered input or a `chemprop[/path]`, `unimol[/path/to/model_0.pth]`, `atom_jepa[/path/encoder.pt]` or `monroe[/path/to/checkpoint]` spec."""
+    """True for a registered input, a supervised input such as `nn_features[...]`, or a `chemprop[/path]`, `unimol[/path/to/model_0.pth]`, `atom_jepa[/path/encoder.pt]` or `monroe[/path/to/checkpoint]` spec."""
     return (
         name in INPUT_REGISTRY
+        or is_supervised_input(name)
         or parse_spec(name) is not None
         or parse_unimol_spec(name) is not None
         or parse_atom_jepa_spec(name) is not None
@@ -298,6 +358,7 @@ def featurize(
     input_names: str | list[str],
     cache_dir: Path = FEATURE_DIR,
     standardization: str | None = None,
+    supervision: Supervision | None = None,
 ) -> np.ndarray:
     """Return feature matrix for df, computing only uncached molecules.
 
@@ -307,10 +368,29 @@ def featurize(
     `standardization` names the mode applied to the SMILES before featurizing
     (`none`, `normal`, `advanced`); the process-wide mode set by
     `--standardization` is used when it is None.
+
+    `supervision` is required by, and only used by, supervised inputs
+    (`is_supervised_input`): it names the labelled candidate pool for the fold being
+    held out. Asking for one without it is an error rather than a silently fold-blind,
+    leaking feature matrix.
     """
     names = [input_names] if isinstance(input_names, str) else input_names
     unknown = [n for n in names if not is_known_input(n)]
     if unknown:
-        raise ValueError(f"Unknown input(s): {unknown}. Available: {list(INPUT_REGISTRY.keys())} or chemprop[/path/to/weights], unimol[/path/to/model_0.pth], atom_jepa[/path/encoder.pt] or monroe[/path/to/checkpoint]")
-    arrays = [_featurize_one(df, name, cache_dir, standardization) for name in names]
+        raise ValueError(f"Unknown input(s): {unknown}. Available: {list(INPUT_REGISTRY.keys())}, {list(SUPERVISED_INPUT_REGISTRY)} or chemprop[/path/to/weights], unimol[/path/to/model_0.pth], atom_jepa[/path/encoder.pt] or monroe[/path/to/checkpoint]")
+    needs_labels = [n for n in names if is_supervised_input(n)]
+    if needs_labels and supervision is None:
+        raise ValueError(
+            f"Input(s) {needs_labels} are built from the training labels, so they need the fold's candidate "
+            "pool: call featurize(..., supervision=Supervision(pool=..., targets=...)). Computing them without "
+            "it would put every fold's labels into every other fold's features."
+        )
+    arrays = [
+        _supervised_one(df, name, cache_dir, supervision, standardization)
+        if is_supervised_input(name)
+        else _featurize_one(df, name, cache_dir, standardization)
+        for name in names
+    ]
+    if not arrays:
+        return np.zeros((df.height, 0), dtype=np.float64)
     return arrays[0] if len(arrays) == 1 else np.hstack(arrays)
