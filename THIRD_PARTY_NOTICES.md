@@ -1,6 +1,12 @@
 # Third-party notices
 
-## Jackson Burns, CYP Challenge submission
+## OpenADMET CYP Inhibition Blind Challenge submissions
+
+Everything in this section comes from other entrants in the OpenADMET CYP Inhibition Blind Challenge,
+whose code and method reports were published through the leaderboard Space `openadmet/cyp-challenge`.
+Two blocks are ported code; the rest are ideas taken from written method reports.
+
+### Jackson Burns — `nn_features`
 
 - Source: https://github.com/JacksonBurns/cyp-challenge (commit `4e06e9b72b5000ddedb299fb8c99481688d2e198`)
 - Used in: `src/representations/nn_features.py` (ported from `src/run_regression.py`, the
@@ -49,7 +55,7 @@ or source, so no license text is reproduced here. It was taken to be MIT-license
 of the brief that requested this port; that should be confirmed with the author before this
 code is redistributed.
 
-## Lizard Wizard Gizzard, CYP Challenge submission
+### Lizard Wizard Gizzard — `cyp_mech_v1`
 
 - Source: https://github.com/doctawho42/CYPChallenge (commit `bf018b8311c5e7804674384aa5cc16b6c93db94b`)
 - Used in: `src/representations/cyp_mech.py` (ported from `src/feats.py` and `src/pka.py`)
@@ -60,7 +66,7 @@ code is redistributed.
   dimorphite-dl 2.x API. Output verified identical to the original `mech_block` plus
   `dimorphite_charge` on a test panel.
 
-The original license text follows.
+The `CYPChallenge` license text follows.
 
 ---
 
@@ -86,21 +92,32 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-## Atom-JEPA
+### Method ideas from other entrants' reports
 
-- Source: https://huggingface.co/atom-jepa/atom-jepa (code: https://github.com/khelverskovp/atom-jepa), license CC-BY-4.0
-- Used in: `src/representations/atom_jepa.py`
-- What was taken: the pretrained `molecules` and `bio` encoder weights, used as fixed feature extractors through the
-  `atom-jepa` package. Paper: "Atom-JEPA: Joint-Embedding Predictive Architecture for 3D Atomistic Systems" (arXiv 2610.08400).
+Taken from published method reports, as ideas rather than code. No code was copied, so no license
+applies, but the ideas are theirs.
 
-Note that the `atom-jepa` Python package itself (https://github.com/khelverskovp/atom-jepa) is MIT-licensed;
-CC-BY-4.0 covers the released weights.
+- `src/data_tools/standardization.py`, `advanced` mode — the RDKit `Cleanup` → `FragmentParent` →
+  `Uncharger` standardization chain, from the method reports of **Preservea** and **OstarkovSN**.
+- `src/data_tools/standardization.py`, `tautomer` mode — tautomer canonicalization before
+  featurization, from the method reports of **elliotsmithlover3000**, **HBI** (used for blind-set
+  exclusion) and **Shorku** (lowest-energy form).
 
 ## Pretrained model weights
 
 Each of these is a third-party pretrained checkpoint downloaded at runtime and used as a fixed feature
 extractor (and, for some, as the starting point for fine-tuning). No weights are redistributed by this
-repository; each is fetched from its author's release. Atom-JEPA is covered in its own section above.
+repository; each is fetched from its author's release.
+
+### Atom-JEPA
+
+- Source: https://huggingface.co/atom-jepa/atom-jepa (weights, CC-BY-4.0); code
+  https://github.com/khelverskovp/atom-jepa (the `atom-jepa` package itself is MIT)
+- Used in: `src/representations/atom_jepa.py`, and as a fine-tuning start point via
+  `fm train --model atom_jepa[_bio]` (`src/models/training/atom_jepa.py`)
+- What was taken: the pretrained `molecules` and `bio` encoder weights, used as fixed feature
+  extractors through the `atom-jepa` package. Paper: "Atom-JEPA: Joint-Embedding Predictive
+  Architecture for 3D Atomistic Systems" (arXiv:2610.08400).
 
 ### CheMeleon
 
@@ -116,7 +133,7 @@ repository; each is fetched from its author's release. Atom-JEPA is covered in i
   an all-NaN row, and the checkpoint is cached under `CHEMPROP_HOME`.
 
 This is a separate artifact from the `nn_features` port credited at the top of this file, which comes
-from the same author's CYP Challenge entry.
+from the same author's challenge entry, credited at the top of this file.
 
 ### Monroe
 
@@ -185,17 +202,6 @@ Five columns are flagged in the table as `EXTRAPOLATION, not directly sourced` (
 pyrimidine, the aliphatic-amine grouping, TPSA and fraction Csp3). Those are this project's
 extensions of the cited papers, not findings in them, and are labelled as such wherever they appear.
 
-## Method ideas from other challenge submissions
-
-Taken from published method reports of other entrants, as ideas rather than code. No code was copied,
-so no license applies, but the ideas are theirs.
-
-- `src/data_tools/standardization.py`, `advanced` mode — the RDKit `Cleanup` → `FragmentParent` →
-  `Uncharger` standardization chain, from the method reports of **Preservea** and **OstarkovSN**.
-- `src/data_tools/standardization.py`, `tautomer` mode — tautomer canonicalization before
-  featurization, from the method reports of **elliotsmithlover3000**, **HBI** (used for blind-set
-  exclusion) and **Shorku** (lowest-energy form).
-
 ## Libraries
 
 Ordinary dependencies, used through their public APIs and not modified or vendored. Listed because
@@ -221,17 +227,4 @@ the project relies on them directly for its scientific results; the full depende
 | rich | MIT | Console output |
 | tqdm | MPL-2.0 and MIT | Progress bars |
 | huggingface_hub | Apache-2.0 | Fetching released weights and datasets |
-
-### Structure prediction (`src/structure/`)
-
-This package is a local smoke-test harness that drives external co-folding engines; it does not
-include their models or weights.
-
-| Component | License | Used for |
-| --- | --- | --- |
-| Boltz-2 (https://github.com/jwohlwend/boltz) | MIT | Fallback co-folding engine; its YAML input schema is used verbatim |
-| IntelliFold-2 | check upstream before redistributing | Primary co-folding engine; AlphaFold 3-style JSON input schema |
-| Protenix | check upstream before redistributing | Named as the production variant for explicit covalent bonds |
-| gemmi | **MPL-2.0** | mmCIF parsing; file-level copyleft, keep any modified gemmi source under MPL |
-| py3Dmol / 3Dmol.js | MIT / BSD-3-Clause | Interactive complex rendering (Rego & Koes, Bioinformatics 2015) |
-| matplotlib | PSF-based (matplotlib license) | Static figures |
+| matplotlib | matplotlib license (PSF-based) | Figures |
