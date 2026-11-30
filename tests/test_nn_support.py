@@ -428,16 +428,54 @@ def test_the_fit_searches_the_floor_but_never_the_cutoff():
     assert curve.floor < 1.0
 
 
-def test_cutoff_from_args_prefers_the_fraction_over_the_rule():
+def test_cutoff_from_args_defaults_to_the_fixed_value_and_the_fraction_overrides_it():
     class Args:
         nn_support_flag_fraction = None
-        nn_support_k = 5
+        nn_support_cutoff = nn_support.DEFAULT_CUTOFF
 
     args = Args()
     population = np.linspace(0.0, 1.0, 101)
-    assert nn_support.cutoff_from_args(args, population) == pytest.approx(5.0)
+    assert nn_support.cutoff_from_args(args, population) == pytest.approx(0.25)
+    assert nn_support.DEFAULT_CUTOFF == 0.25, "the shipped default; 0.9 flagged every molecule"
+    # A fixed cutoff ignores the population entirely, which is the whole point of preferring it.
+    assert nn_support.cutoff_from_args(args, np.linspace(5.0, 9.0, 101)) == pytest.approx(0.25)
     args.nn_support_flag_fraction = 0.2
     assert nn_support.cutoff_from_args(args, population) == pytest.approx(0.2, abs=0.01)
+
+
+def test_a_fixed_cutoff_does_not_move_with_the_cohort():
+    """The argument for the fixed default: the same molecule gets the same verdict either way."""
+    molecule = np.array([0.22])
+    poorly_supported_cohort = np.concatenate([molecule, np.linspace(0.10, 0.25, 99)])
+    well_supported_cohort = np.concatenate([molecule, np.linspace(0.40, 0.70, 99)])
+    fixed = Shape(mode="threshold", floor=0.0, cutoff=nn_support.DEFAULT_CUTOFF)
+    assert fixed.alpha(molecule) == fixed.alpha(molecule)
+    for cohort in (poorly_supported_cohort, well_supported_cohort):
+        assert fixed.alpha(cohort[:1]) == pytest.approx(0.0), "flagged in both cohorts"
+    # The quantile path gives it opposite verdicts in the two cohorts.
+    verdicts = [
+        Shape(mode="threshold", floor=0.0, cutoff=nn_support.solve_cutoff(cohort, 0.2)).alpha(molecule)[0]
+        for cohort in (poorly_supported_cohort, well_supported_cohort)
+    ]
+    assert verdicts[0] != verdicts[1]
+
+
+def test_degenerate_flag_catches_a_cutoff_off_the_end_of_the_range():
+    similarities = np.linspace(0.1, 0.7, 500)
+    assert nn_support.degenerate_flag(similarities, 0.25, "train") is None
+    assert "100.0%" in nn_support.degenerate_flag(similarities, 5.0, "train")
+    assert "0.0%" in nn_support.degenerate_flag(similarities, -1.0, "train")
+    # The original rule, caught on sight: every molecule has zero neighbours above 0.9.
+    message = nn_support.degenerate_flag(np.zeros(500), 5.0, "train")
+    assert "not telling molecules apart" in message
+    assert nn_support.degenerate_flag(np.array([]), 0.25, "train") is None
+
+
+def test_degenerate_flag_names_the_range_to_pick_from():
+    message = nn_support.degenerate_flag(np.linspace(-2.0, -0.1, 100), 0.25, "CYP3A4 training rows")
+    assert "CYP3A4 training rows" in message
+    assert "-2" in message and "-0.1" in message
+    assert "--nn-support-flag-fraction" in message
 
 
 # --- the random-selection control -------------------------------------------------------------------

@@ -32,11 +32,13 @@ rather than everything below a fixed similarity) confirms this rather than rescu
 seeds and four isoforms, flagging the worst-supported fifth beats flagging a *random* fifth by
 +0.004 ST-RAE with an sd of 0.006, and loses outright on two cells of twelve.
 
-The one statistic that does survive its controls is `gap`, the distance between the model's own
-prediction and the similarity-weighted mean of its neighbours' labels (+0.012, 8 wins and 0 losses
-in 12). That is estimator disagreement, not applicability domain, its rank correlation with error is
-still near zero, and the gain sits entirely on the isoforms the model predicts worst. It is a lead,
-not a result; the README has the numbers and the caveats.
+The last candidate was `gap`, the distance between the model's own prediction and the
+similarity-weighted mean of its neighbours' labels, which beat the random control on 8 of 12
+out-of-fold cells. It was given a clean test on five scaffold-disjoint held-out blocks and died
+there: an arm that simply flags the 20% of molecules whose predictions sit furthest from the prior,
+using no neighbour information at all, recovers three quarters of its effect (+0.0066 against
++0.0090), and the difference is 1.4 standard errors. `gap` is a proxy for prediction extremity, and
+shrinking extreme predictions harder is what an affine recalibration does in one parameter.
 
 Everything here is therefore built so the *fit* can conclude "do nothing": the curve is chosen on
 out-of-fold predictions against the real metric, the identity map is in the search space, and a run
@@ -107,8 +109,24 @@ DEFAULT_TOP_N = 128
 #: Neighbours averaged into the support statistic, and the count the threshold rule compares.
 DEFAULT_K = 5
 
-#: The threshold rule's similarity cutoff: "5 neighbours above Tanimoto 0.9".
+#: Similarity a neighbour must clear to be *counted* by the `count` statistic, and the cutoff the
+#: "fewer than k neighbours above this" rule is reported against. This is a per-neighbour threshold,
+#: not the step the threshold mode takes; that is `DEFAULT_CUTOFF`.
 DEFAULT_THRESHOLD = 0.9
+
+#: The support value the threshold mode steps at: below it a molecule is shrunk, above it left alone.
+#:
+#: 0.25 rather than 0.9 because the two numbers are not the same kind of thing. 0.9 was a per-neighbour
+#: similarity inside the rule "5 neighbours above Tanimoto 0.9", and on this dataset no molecule has any
+#: such neighbour, so the rule flags 100% of every split and the flag is a constant. This is a cutoff on
+#: the support statistic itself, whose median here is about 0.30 (top-5 mean ECFP4 Tanimoto), so 0.25
+#: sits just below the middle of the distribution and flags a minority of molecules in every split.
+#:
+#: It is calibrated for `topk_mean`, which is a similarity in [0, 1]. The label-based statistics are
+#: oriented as *minus* a spread or a gap and so are negative, where 0.25 flags nothing; they need their
+#: own cutoff or `--nn-support-flag-fraction`. `degenerate_flag` warns when a cutoff flags almost all or
+#: almost none of a split, which is the failure that made the original rule useless.
+DEFAULT_CUTOFF = 0.25
 
 SupportStatistic = Literal["topk_mean", "count", "spread", "gap"]
 #: Support statistics, all oriented so higher means more trustworthy. See `support()`.
@@ -656,6 +674,29 @@ def interval_attenuation(
     return out
 
 
+def nearest(
+    cache: NeighbourCache, nodes: np.ndarray, allowed: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Each node's single nearest available neighbour: (similarity, that neighbour's node id).
+
+    The node id is -1 where nothing survived the pool mask or the molecule is not in the cache. This
+    is what a per-molecule report quotes so a flagged row can be checked by eye.
+    """
+    nodes = np.asarray(nodes, dtype=np.int64)
+    similarity = np.zeros(len(nodes), dtype=float)
+    neighbour = np.full(len(nodes), -1, dtype=np.int64)
+    known = nodes >= 0
+    if not known.any():
+        return similarity, neighbour
+    sims, positions = neighbourhood(cache, nodes[known], allowed, 1)
+    best = sims[:, 0]
+    similarity[known] = best
+    found = best > 0.0
+    chosen = np.where(found, cache.pool_rows[positions[:, 0]], -1)
+    neighbour[np.flatnonzero(known)] = chosen
+    return similarity, neighbour
+
+
 def matched_support(
     cache: NeighbourCache,
     nodes: np.ndarray,
@@ -784,6 +825,33 @@ def solve_cutoff(values: np.ndarray, fraction: float) -> float:
     if not 0.0 < fraction < 1.0:
         raise ValueError(f"the flagged fraction must be strictly between 0 and 1, got {fraction}")
     return float(np.quantile(values, fraction))
+
+
+#: A flag this one-sided is not discriminating between molecules, whatever it claims to measure.
+DEGENERATE_FRACTION = 0.01
+
+
+def degenerate_flag(values: np.ndarray, cutoff: float, label: str) -> str | None:
+    """A warning when `cutoff` flags almost every molecule in `values`, or almost none.
+
+    This is the check that would have caught the original "5 neighbours above Tanimoto 0.9" rule on
+    sight: it flagged 100% of every split, so every molecule got the same treatment and the flag was a
+    constant wearing a threshold's clothes. A fixed cutoff is a property of the molecule rather than
+    of the cohort, which is what makes it the better default — but it is also what lets it land
+    entirely off the end of a statistic's range without anything going visibly wrong.
+    """
+    values = np.asarray(values, dtype=float)
+    if not len(values):
+        return None
+    flagged = float((values < cutoff).mean())
+    if DEGENERATE_FRACTION <= flagged <= 1.0 - DEGENERATE_FRACTION:
+        return None
+    return (
+        f"[nn-support] a cutoff of {cutoff:.4g} flags {100 * flagged:.1f}% of {label}, so it is not "
+        f"telling molecules apart (the statistic runs {values.min():.4g} to {values.max():.4g}, median "
+        f"{np.median(values):.4g}). Pick a cutoff inside that range, or use --nn-support-flag-fraction "
+        "to solve for one"
+    )
 
 
 def _grid(mode: ShrinkageMode, values: np.ndarray, cutoff: float) -> list[Shape]:
@@ -935,17 +1003,20 @@ def shrink_predictions(
         fold_alpha = alpha(fold_shape, oof_support[folds == k], "oof", folds == k)
         applied[k] = (fold_alpha, fold_prior)
         holdout[k] = shrink(pred, fold_prior, fold_alpha)
+    val_alpha = alpha(fitted, val_support, "val")
+    blind_alpha = (
+        None if out["blind"] is None or blind_support is None else alpha(fitted, blind_support, "blind")
+    )
     shrunk = {
-        "val": shrink(out["val"], prior, alpha(fitted, val_support, "val")),
-        "blind": (
-            None if out["blind"] is None or blind_support is None
-            else shrink(out["blind"], prior, alpha(fitted, blind_support, "blind"))
-        ),
+        "val": shrink(out["val"], prior, val_alpha),
+        "blind": None if blind_alpha is None else shrink(out["blind"], prior, blind_alpha),
         "holdout": holdout,
     }
     honest = np.empty(len(y))
+    oof_alpha = np.empty(len(y))
     for k, pred in holdout.items():
         honest[folds == k] = pred
+        oof_alpha[folds == k] = applied[k][0]
     report = {
         "prior": prior,
         "oof_before": before,
@@ -969,6 +1040,10 @@ def shrink_predictions(
         # this is precisely "shrink a randomly chosen X% by the same amount". If `oof_after` does not
         # beat this, the support statistic is not picking better molecules than a coin would.
         "oof_after_random": _randomised(out["holdout"], y, folds, applied, metric),
+        # The alpha each molecule actually received, per split, so a per-molecule report can say what
+        # was done to it rather than only how many rows were touched.
+        "alpha": {"train": oof_alpha, "validation": val_alpha, "test": blind_alpha},
+        "raw": {"train": pooled, "validation": out["val"], "test": out["blind"]},
         "mean_alpha": float(np.mean(alpha(fitted, oof_support, "oof"))) if len(oof_support) else 1.0,
         "flagged_fraction": (
             float(np.mean(alpha(fitted, oof_support, "oof") <= fitted.floor + 1e-9))
@@ -1063,19 +1138,38 @@ def report_rows(
     return rows
 
 
-def write_report(path: Path, rows: list[dict[str, object]]) -> None:
-    """Write the per-split support report as a CSV with `REPORT_COLUMNS`."""
+#: Columns of the per-molecule report, written beside the summary. One row per scored molecule per
+#: (target, model, input): the summary says how many were flagged, this says which, and why.
+#:
+#: `support` is the statistic the run shrinks on and `cutoff` what it was compared against, so
+#: `flagged` is reproducible from the row. `nn_similarity` and `nn_id` are the single nearest training
+#: neighbour that was actually available to this molecule — its own fold's pool for a training row,
+#: the whole training split for a validation or blind one — which is what makes a flagged row
+#: checkable by hand: "flagged, nearest neighbour is X at 0.19" is a claim someone can look at.
+MOLECULE_COLUMNS = (
+    "molecule", "smiles", "target", "split", "model", "input",
+    "support", "cutoff", "flagged", "alpha", "nn_similarity", "nn_id",
+    "y_true", "prediction_raw", "prediction_shrunk",
+)
+
+
+def write_report(path: Path, rows: list[dict[str, object]], columns: Sequence[str] = REPORT_COLUMNS) -> None:
+    """Write a support report as a CSV with `columns` (the per-split summary by default)."""
     import csv
 
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(REPORT_COLUMNS))
+        writer = csv.DictWriter(stream, fieldnames=list(columns), extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
 
 
-def add_arguments(parser) -> None:
-    """Add the `--nn-*` flags to an argparse parser, so every CLI spells them the same way."""
+def add_arguments(parser, run_dir_sentinel=None) -> None:
+    """Add the `--nn-*` flags to an argparse parser, so every CLI spells them the same way.
+
+    `run_dir_sentinel` is the caller's "write this into the run folder" marker, which becomes the
+    default destination for the support reports.
+    """
     parser.add_argument(
         "--nn-uncertainty-scaling",
         action="store_true",
@@ -1120,8 +1214,7 @@ def add_arguments(parser) -> None:
         help="Shape of alpha(support): 'ramp' (default) rises linearly from a floor at --nn-shrinkage-range's "
         "low end to 1 at its high end; 'logistic' is the same rise as a smooth sigmoid; 'threshold' steps at a "
         "single cutoff, shrinking everything below it to the floor and leaving the rest untouched. The "
-        "threshold's cutoff is either the literal rule (--nn-support-k neighbours above --nn-support-threshold, "
-        "degenerate on this dataset) or a quantile solved from --nn-support-flag-fraction",
+        "threshold's step is --nn-support-cutoff, or a quantile solved from --nn-support-flag-fraction",
     )
     parser.add_argument(
         "--nn-support-k",
@@ -1133,17 +1226,30 @@ def add_arguments(parser) -> None:
         "--nn-support-threshold",
         type=float,
         default=DEFAULT_THRESHOLD,
-        help=f"Similarity a neighbour must clear to be counted by the 'count' statistic (default: {DEFAULT_THRESHOLD})",
+        help=f"Similarity a *neighbour* must clear to be counted by the 'count' statistic, and the cutoff the "
+        f"'fewer than k neighbours above this' rule is reported against (default: {DEFAULT_THRESHOLD}). This is "
+        f"not the step the threshold mode takes; that is --nn-support-cutoff",
+    )
+    parser.add_argument(
+        "--nn-support-cutoff",
+        type=float,
+        default=DEFAULT_CUTOFF,
+        metavar="SUPPORT",
+        help=f"The support value the threshold mode steps at: a molecule below it is shrunk to the floor, one "
+        f"above it is left alone (default: {DEFAULT_CUTOFF}). Unlike --nn-support-flag-fraction this does not "
+        f"depend on the blind set, so the same rule applies to every split and the flag is a property of the "
+        f"molecule rather than of the cohort it arrived in. {DEFAULT_CUTOFF} suits 'topk_mean', whose median here "
+        f"is about 0.30; the label-based statistics are negative-valued and need their own cutoff",
     )
     parser.add_argument(
         "--nn-support-flag-fraction",
         type=float,
         default=None,
         metavar="FRACTION",
-        help="Calibrate the threshold mode's cutoff as a quantile instead of an absolute value: 0.2 flags the "
-        "least-supported 20%% and shrinks only those. A fixed similarity cutoff is degenerate on a set with no "
-        "near-duplicates (5 neighbours above Tanimoto 0.9 flags 100%% of this one), so this is what makes the "
-        "flag discriminate at all. Requires --nn-support-mode threshold",
+        help="Solve the threshold mode's cutoff as a quantile instead of taking --nn-support-cutoff: 0.2 flags "
+        "the least-supported 20%% of --nn-support-flag-population. Useful for a statistic whose scale you do not "
+        "know in advance, but the cutoff then depends on whichever molecules that population holds, so the same "
+        "molecule can be flagged or not depending on what arrived with it. Requires --nn-support-mode threshold",
     )
     parser.add_argument(
         "--nn-support-flag-population",
@@ -1210,9 +1316,20 @@ def add_arguments(parser) -> None:
     parser.add_argument(
         "--nn-support-report",
         type=Path,
-        default=None,
+        default=run_dir_sentinel,
         metavar="CSV",
-        help="Write the per-split support distribution and flag counts to this CSV",
+        help="Where the support reports are written. With --nn-uncertainty-scaling they go to the run folder "
+        "by default, as nn_support.csv (the per-split distribution and flag counts) and "
+        "nn_support_molecules.csv beside it (one row per scored molecule: its support, the cutoff, whether it "
+        "was flagged, the alpha applied, its nearest available training neighbour, and the raw and shrunk "
+        "prediction). Pass a path to write them elsewhere, or --no-nn-support-report to write neither",
+    )
+    parser.add_argument(
+        "--no-nn-support-report",
+        action="store_const",
+        const=None,
+        dest="nn_support_report",
+        help="Do not write the support reports, even with --nn-uncertainty-scaling on",
     )
     parser.add_argument(
         "--nn-support-cache-dir",
@@ -1228,15 +1345,18 @@ def add_arguments(parser) -> None:
 
 
 def cutoff_from_args(args, population: np.ndarray) -> float:
-    """The threshold mode's step, either solved from the flagged fraction or the rule's neighbour count.
+    """The threshold mode's step: the fixed `--nn-support-cutoff`, or one solved from a flagged fraction.
 
-    `population` is the support distribution the quantile is taken over; the caller decides which
-    molecules that is (`--nn-support-flag-population`). Without `--nn-support-flag-fraction` the step
-    stays the literal rule — `--nn-support-k` neighbours above `--nn-support-threshold` — which is
-    only meaningful with the `count` statistic.
+    The fixed cutoff is the default, and the reason is that it does not depend on the blind set. A
+    quantile is a property of whichever cohort it was taken over, so the same molecule is flagged or
+    not depending on what arrived alongside it — which is why a cutoff calibrated to flag a fifth of
+    this blind set flags a third to a half of the training rows. A fixed number applies one rule to
+    every split and makes the flag a property of the molecule.
+
+    `population` is only consulted when `--nn-support-flag-fraction` asks for the quantile path.
     """
     if args.nn_support_flag_fraction is None:
-        return float(args.nn_support_k)
+        return float(args.nn_support_cutoff)
     return solve_cutoff(population, args.nn_support_flag_fraction)
 
 

@@ -79,6 +79,11 @@ def _blind_path(predictions_out: Path) -> Path:
     return predictions_out.with_suffix(".blind.csv")
 
 
+def _nn_molecules_path(report_out: Path) -> Path:
+    """Sibling file holding the per-molecule support rows for a --nn-support-report CSV."""
+    return report_out.with_name(f"{report_out.stem}_molecules{report_out.suffix}")
+
+
 def _write_blind_predictions(path: Path, rows: list[dict[str, object]]) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -299,10 +304,30 @@ def _nn_context(args: argparse.Namespace, space, train_df: pl.DataFrame, val_df:
         f"{excluded.get('near_identity', 0)} near-identities at >= {cache.near_identity}",
         file=sys.stderr,
     )
+    # Node id -> how the dataset names that molecule, so a report can quote a nearest neighbour by
+    # identifier rather than by row number. The scored spec says which columns those are.
+    spec = challenge()
+    names: dict[int, str] = {}
+    smiles: dict[int, str] = {}
+    for frame, nodes in ((train_df, train_nodes), (val_df, val_nodes)):
+        identifiers = frame[spec.id_column].to_list() if spec.id_column in frame.columns else [""] * len(frame)
+        for node, name, raw in zip(nodes.tolist(), identifiers, frame[spec.smiles_column].to_list()):
+            names.setdefault(int(node), str(name))
+            smiles.setdefault(int(node), str(raw))
+    if blind_path is not None and blind_path.is_file():
+        blind_frame = pl.read_csv(blind_path, infer_schema_length=None)
+        identifiers = (
+            blind_frame[spec.id_column].to_list() if spec.id_column in blind_frame.columns
+            else [""] * len(blind_frame)
+        )
+        for node, name, raw in zip(blind_nodes.tolist(), identifiers, blind_frame[spec.smiles_column].to_list()):
+            names.setdefault(int(node), str(name))
+            smiles.setdefault(int(node), str(raw))
     return {
         "cache": cache,
         "position": {int(row): place for place, row in enumerate(cache.pool_rows.tolist())},
         "train_nodes": train_nodes, "val_nodes": val_nodes, "blind_nodes": blind_nodes,
+        "names": names, "smiles": smiles,
     }
 
 
@@ -402,6 +427,62 @@ def _nn_values(
         )
         for k, pool in pools.items()
     ]), axis=0)
+
+
+def _nn_molecule_rows(
+    context: dict, prepared: dict, target: str, name: str, input_label: str,
+    curve, stats: dict, supports: dict[str, np.ndarray | None], shrunk: dict, data: dict,
+) -> list[dict[str, object]]:
+    """One row per scored molecule: what its support was, whether that flagged it, and what was done.
+
+    Every scored molecule is emitted, not only the flagged ones, with a boolean `flagged` column. The
+    file is then also the support distribution in raw form — the summary's quantiles are recoverable
+    from it, and the unflagged rows are what make a flagged one interpretable by comparison. It costs
+    one row per molecule per (target, model, input), which is the same order as `--predictions-out`.
+
+    The nearest neighbour quoted is the nearest one that was actually *available*: a training row sees
+    its own fold's pool, a validation or blind row sees the whole training split, which is what the
+    models predicting them were fitted on.
+    """
+    cache, names = context["cache"], context["names"]
+    rows: list[dict[str, object]] = []
+    y_train, folds = data["y_train"], data["fold_ids"]
+    sources = {
+        "train": (prepared["nodes"], y_train, stats["raw"]["train"], _shrunk_pooled(shrunk, folds, len(y_train))),
+        "validation": (prepared["val_nodes"], data["y_val"], stats["raw"]["validation"], shrunk["val"]),
+        "test": (prepared["blind_nodes"], None, stats["raw"]["test"], shrunk["blind"]),
+    }
+    for split, (nodes, truth, raw, adjusted) in sources.items():
+        values = supports.get(split)
+        if values is None or raw is None or adjusted is None or not len(nodes):
+            continue
+        if split == "train":
+            similarity = np.zeros(len(nodes))
+            neighbour = np.full(len(nodes), -1, dtype=np.int64)
+            for fold, pool in prepared["pools"].items():
+                rows_in = folds == fold
+                similarity[rows_in], neighbour[rows_in] = nn_support.nearest(cache, nodes[rows_in], pool)
+        else:
+            similarity, neighbour = nn_support.nearest(cache, nodes, prepared["full_pool"])
+        alpha = stats["alpha"][split]
+        flagged = alpha <= curve.floor + 1e-9
+        for index, node in enumerate(nodes.tolist()):
+            rows.append({
+                "molecule": names.get(int(node), ""), "smiles": context["smiles"].get(int(node), ""),
+                "target": target, "split": split, "model": name, "input": input_label,
+                "support": float(values[index]), "cutoff": curve.cutoff if curve.mode == "threshold" else "",
+                "flagged": bool(flagged[index]), "alpha": float(alpha[index]),
+                "nn_similarity": float(similarity[index]),
+                "nn_id": names.get(int(neighbour[index]), "") if neighbour[index] >= 0 else "",
+                "y_true": "" if truth is None else float(truth[index]),
+                "prediction_raw": float(raw[index]), "prediction_shrunk": float(adjusted[index]),
+            })
+    return rows
+
+
+def _shrunk_pooled(shrunk: dict, folds: np.ndarray, n: int) -> np.ndarray:
+    """The shrunk out-of-fold predictions laid out in training-row order."""
+    return _oof_pooled(shrunk["holdout"], folds, n)
 
 
 def _nn_attenuation(args: argparse.Namespace, context: dict, prepared: dict, split: str) -> np.ndarray | None:
@@ -1157,7 +1238,7 @@ def main() -> None:
         "out-of-fold scaling. The transformed predictions are what the run exports, and each model is also scored "
         "untransformed for comparison. Cannot be combined with --affine-recalibration",
     )
-    nn_support.add_arguments(parser)
+    nn_support.add_arguments(parser, run_dir_sentinel=IN_RUN_DIR)
     parser.add_argument(
         "--affine-out",
         type=Path,
@@ -1334,6 +1415,8 @@ def main() -> None:
         if args.affine_recalibration:
             args.affine_out = _resolve_out(args.affine_out or IN_RUN_DIR, log.dir, "affine.csv")
         args.member_predictions_out = _resolve_out(args.member_predictions_out, log.dir, "member_predictions.csv")
+        if args.nn_uncertainty_scaling:
+            args.nn_support_report = _resolve_out(args.nn_support_report, log.dir, "nn_support.csv")
         args.plots_dir = args.plots_dir or log.dir / "plots"
         _run(parser, args, log.dir)
 
@@ -1379,8 +1462,13 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, run_dir: Pat
             f"--nn-support-top-n ({args.nn_support_top_n}) must be at least --nn-support-k ({args.nn_support_k}); "
             "it should be several times larger, since a fold's pool is a subset of the cached candidates"
         )
-    if args.nn_support_report is not None and not args.nn_uncertainty_scaling:
-        parser.error("--nn-support-report requires --nn-uncertainty-scaling (there is no support measured otherwise)")
+    if not args.nn_uncertainty_scaling:
+        # The reports default into the run folder, so "was it asked for?" is "is it not the default?".
+        if args.nn_support_report not in (None, IN_RUN_DIR):
+            parser.error(
+                "--nn-support-report requires --nn-uncertainty-scaling (there is no support measured otherwise)"
+            )
+        args.nn_support_report = None
     if args.nn_support_flag_fraction is not None:
         if args.nn_support_mode != "threshold":
             parser.error(
@@ -1589,6 +1677,9 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, run_dir: Pat
     nn_log: list[dict[str, object]] = []
     nn_report: dict[tuple[str, str], tuple[np.ndarray, np.ndarray]] = {}
     nn_shapes: dict[str, nn_support.Shape] = {}
+    nn_warned: set[str] = set()
+    # one _MOLECULE_COLUMNS row per scored molecule per (target, model, input)
+    nn_molecule_rows: list[dict[str, object]] = []
     # target -> (model, input) -> {val row index: prediction}
     corr_preds: dict[str, dict[tuple[str, str], dict[int, float]]] = {}
     # (model, input) -> target -> prediction per blind row
@@ -1674,6 +1765,14 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, run_dir: Pat
                 else [oof_support, val_support] + ([] if blind_support is None else [blind_support])
             )
             cutoff = nn_support.cutoff_from_args(args, population)
+            if args.nn_support_mode == "threshold" and target not in nn_warned:
+                nn_warned.add(target)  # once per target, not once per model and input
+                for label, values in (("training rows", oof_support), ("the blind set", blind_support)):
+                    message = None if values is None else nn_support.degenerate_flag(
+                        values, cutoff, f"{_label(target)} {label}",
+                    )
+                    if message:
+                        print(message, file=sys.stderr)
             rho = nn_support.premise_check(oof_support, pooled, data["y_train"])
             attenuation = {
                 split: factor for split, factor in (
@@ -1696,12 +1795,17 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, run_dir: Pat
                 nn_stats["oof_after"], nn_stats["oof_after_shuffled"], nn_stats["oof_after_random"],
             ))) | {"rho_support_error": rho})
             counts = {"k": args.nn_support_k, "statistic": "count", "threshold": args.nn_support_threshold}
-            for split, values in (("train", oof_support), ("validation", val_support), ("test", blind_support)):
+            supports = {"train": oof_support, "validation": val_support, "test": blind_support}
+            for split, values in supports.items():
                 if values is None or (target, split) in nn_report:
                     continue
                 nn_report[(target, split)] = (values, _nn_values(
                     args, nn_context, prepared, {"train": "oof", "validation": "val", "test": "blind"}[split],
                     statistic=counts,
+                ))
+            if args.nn_support_report is not None:
+                nn_molecule_rows.extend(_nn_molecule_rows(
+                    nn_context, prepared, target, name, input_label, curve, nn_stats, supports, shrunk, data,
                 ))
         predictions = out["val"]
         y_val = data["y_val"]
@@ -1929,12 +2033,18 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, run_dir: Pat
         support_rows = nn_support.report_rows(nn_report, nn_shapes, args.nn_support_k)
         _print_nn(nn_log, support_rows, args.nn_support_objective)
         if args.nn_support_report is not None:
+            molecules_path = _nn_molecules_path(args.nn_support_report)
             try:
                 nn_support.write_report(args.nn_support_report, support_rows)
+                nn_support.write_report(molecules_path, nn_molecule_rows, nn_support.MOLECULE_COLUMNS)
             except OSError as exc:
                 print(str(exc), file=sys.stderr)
                 sys.exit(1)
-            print(f"Wrote {len(support_rows)} support rows to {args.nn_support_report}", file=sys.stderr)
+            print(
+                f"Wrote {len(support_rows)} support rows to {args.nn_support_report} and "
+                f"{len(nn_molecule_rows)} per-molecule rows to {molecules_path}",
+                file=sys.stderr,
+            )
 
     reverse = not _LOWER_IS_BETTER[args.sort_by]
 

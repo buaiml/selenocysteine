@@ -326,24 +326,65 @@ constant for every molecule, permuting constants changes nothing, and the fitted
 global multiplier. Its `rho` column prints `nan` for the same reason — a constant has no correlation
 with anything. The hard cliff is a global shrink wearing an applicability-domain costume.
 
-#### Calibrating the threshold by quantile
+#### Where the threshold goes: 0.25, fixed
 
-A fixed similarity cutoff is a claim about chemistry, and the claim fails here. The fix is to stop
-treating it as a constant and solve for it: `--nn-support-flag-fraction 0.2` asks for "the
-least-supported 20%" and takes the cutoff from that quantile of the support distribution, whatever
-units the statistic happens to be in. `--nn-support-flag-population` says which molecules the
-fraction is a fraction *of* — `test` (the default) uses the blind set, which is what the flag is
-applied to at prediction time but does make the cutoff depend on the blind molecules; `pooled` uses
-train, validation and blind together and keeps the blind set out of the calibration.
+The default cutoff is `--nn-support-cutoff 0.25`, a value of the support statistic. It replaced 0.9,
+and the two numbers are not the same kind of thing: 0.9 was a *per-neighbour* similarity inside the
+rule "5 neighbours above Tanimoto 0.9", and since no molecule here has any such neighbour that rule
+flags 100% of every split. 0.25 is a cutoff on the support statistic itself, whose median is about
+0.30 (top-5 mean ECFP4 Tanimoto), so it sits just below the middle of the distribution.
 
-This is what makes the flag discriminate at all, and it is a precondition for the flag carrying
-information — not evidence that it does. The control that answers the second question is
-`oof_after_random`, printed as the `random` column: the fitted alpha values permuted across
-molecules, so the same number of predictions are shrunk by the same amounts and only *which* ones
-changes. For a thresholded flag that is exactly "shrink a randomly chosen 20% instead".
+It is calibrated for `topk_mean`. The label-based statistics are oriented as *minus* a spread or a
+gap and so are negative, where 0.25 flags nothing; they need their own cutoff or the quantile path.
+`degenerate_flag` warns on stderr whenever a cutoff flags more than 99% or less than 1% of a split,
+naming the statistic's actual range — the check that would have caught the original rule on sight.
 
-First, what the cutoff turns out to be. Solving for the least-supported fraction of the **blind set**
-(xgboost on RDKit descriptors, 5 folds, ECFP4 top-5 mean similarity):
+**A fixed cutoff does not depend on the blind set**, and that is the reason to prefer it. A quantile
+is a property of whichever cohort it was taken over, so the same molecule is flagged or not depending
+on what arrived alongside it. Measured, three seeds by four isoforms, percentage of each split
+flagged and the drift between splits (`topk_mean`):
+
+```text
+cutoff           isoform   train%   val%   test%   drift
+fixed 0.25       CYP1A2     14.7    16.4     6.3    10.1
+fixed 0.25       CYP2C9      7.0    15.5     8.7     8.5
+fixed 0.25       CYP2D6     18.2    17.6     9.9     8.3
+fixed 0.25       CYP3A4      3.4     9.1     1.8     7.3
+fixed 0.25       mean drift                          8.6
+quantile 20%     CYP1A2     39.7    47.6    20.0    27.6
+quantile 20%     CYP2C9     22.0    38.5    20.0    18.5
+quantile 20%     CYP2D6     33.1    34.3    20.0    14.3
+quantile 20%     CYP3A4     28.4    44.7    20.0    24.7
+quantile 20%     mean drift                         21.3
+```
+
+The fixed cutoff **more than halves the cross-split drift**, 8.6 points against 21.3. It does not
+remove it — the splits genuinely differ in how well supported they are — but what is left is a
+property of the molecules rather than of the cohort they arrived in.
+
+What it costs is control over the flagged fraction: **0.25 flags 1.8% to 9.9% of the blind set**, not
+20%. The cutoff that flags exactly a fifth of this blind set is 0.268 to 0.311 depending on the
+isoform, so `--nn-support-cutoff 0.30` is roughly the "flag a fifth of test" setting if that is what
+is wanted — at the price of the number drifting on the next cohort.
+
+#### Calibrating the threshold by quantile instead
+
+`--nn-support-flag-fraction 0.2` asks for "the least-supported 20%" and takes the cutoff from that
+quantile of the support distribution, whatever units the statistic happens to be in. It is the right
+tool for a statistic whose scale you do not know in advance, and it is how the `spread` and `gap`
+numbers below were obtained. `--nn-support-flag-population` says which molecules the fraction is a
+fraction *of* — `test` (the default) uses the blind set, which is what the flag is applied to at
+prediction time but does make the cutoff depend on the blind molecules; `pooled` uses train,
+validation and blind together and keeps the blind set out of the calibration.
+
+Either way, a flag that discriminates is a precondition for the flag carrying information, not
+evidence that it does. The control that answers the second question is `oof_after_random`, printed as
+the `random` column: the fitted alpha values permuted across molecules, so the same number of
+predictions are shrunk by the same amounts and only *which* ones changes. For a thresholded flag that
+is exactly "shrink a randomly chosen 20% instead".
+
+The quantile cutoffs, solved for the least-supported fraction of the **blind set** (xgboost on RDKit
+descriptors, 5 folds, ECFP4 top-5 mean similarity):
 
 ```text
 fraction   CYP1A2   CYP2C9   CYP2D6   CYP3A4
@@ -385,45 +426,81 @@ merely badly placed, the statistic it is built on has no variation to place a th
 
 Now the part that matters: does flagging the worst-supported 20% beat flagging a *random* 20%?
 Three seeds (a fresh train/validation split and fresh folds each time) by four isoforms, out of
-fold, ST-RAE, cutoff solved at 20% of the blind set:
+fold, ST-RAE, at both the fixed 0.25 cutoff and a quantile solved at 20% of the blind set:
 
 ```text
-statistic    mean (shrunk - random)   sd       beats random   loses to random
-topk_mean           +0.0040          0.0055       6 / 12           2 / 12
-spread              +0.0026          0.0052       4 / 12           2 / 12
-gap                 +0.0122          0.0125       8 / 12           0 / 12
+statistic   cutoff         raw     shrunk   shuffled   random   shrunk-random    sd    wins  losses
+topk_mean   fixed       0.8584    0.8531     0.8555   0.8569      +0.0038     0.0075    4     2
+topk_mean   quantile    0.8584    0.8495     0.8536   0.8535      +0.0040     0.0055    6     2
+count       fixed       0.8584    0.8417     0.8417   0.8417      +0.0000     0.0000    0     0
+count       quantile    0.8584    0.8584     0.8584   0.8584      +0.0000     0.0000    0     0
+spread      fixed       0.8584    0.8526     0.8554   0.8559      +0.0033     0.0043    6     0
+spread      quantile    0.8584    0.8543     0.8559   0.8569      +0.0026     0.0052    4     2
+gap         fixed       0.8584    0.8504     0.8577   0.8586      +0.0082     0.0099    7     1
+gap         quantile    0.8584    0.8439     0.8542   0.8560      +0.0122     0.0125    8     0
 ```
 
-**Distance-based support still does not survive its control.** `topk_mean` averages +0.004 ST-RAE
-over a random flag with an sd larger than half the mean, and loses outright on two of twelve. So
-does `spread`. Flagging the least-supported fifth is, within noise, the same as flagging any fifth —
-which is the answer the previous test could not give, because the flag it was testing was a constant.
+The `count` rows are worth a second look. At the fixed cutoff it flags everything, so the shrunk,
+shuffled and random columns are *identical* to four decimals and all better than raw: that is the
+pure global shrink, visible with nothing else mixed in. At the quantile cutoff it flags nothing and
+all four columns collapse onto raw. Those are the only two things a constant can do.
 
-**The one statistic that survives is `gap`, and it is not an applicability-domain statistic.** It
+**Distance-based support does not survive its control.** `topk_mean` averages +0.004 ST-RAE over a
+random flag with an sd nearly twice the mean, and loses outright on two cells in each mode. So does
+`spread`. Flagging the least-supported fifth is, within noise, the same as flagging any fifth — which
+is the answer the earlier test could not give, because the flag it was testing was a constant.
+
+`gap` is the apparent exception, at +0.008 to +0.012. It is not an applicability-domain statistic: it
 measures the distance between the model's own prediction and the similarity-weighted mean of its
-neighbours' labels: not "is this molecule far from the training set" but "do two estimators disagree
-about it". It beats the random control on 8 of 12 cells and loses on none, by an average of 0.012
-ST-RAE. The four cells it does not win are ones where the fitted floor came out at 1.00 — the fit
-declined to shrink anything at all, which is the identity, not a failure.
+neighbours' labels, so not "is this molecule far from the training set" but "do two estimators
+disagree about it". Its Spearman correlation with error is still near zero (-0.13 to +0.04), meaning
+it is informative in its *tail* and not monotonically across its range — something a threshold flag
+can exploit and a rank correlation cannot see. Its gain is largest on CYP2D6 (out-of-fold R² 0.07)
+and CYP1A2 (R² 0.19), and exactly zero on CYP3A4 (R² 0.50), where the fit declines to shrink at all.
 
-Three reasons to treat that as a lead rather than a result:
+That pattern, and the fact that `gap` was *selected from* three statistics across twelve cells, is
+why it got its own pre-registered test rather than a place in the defaults.
 
-1. **Its Spearman correlation with error is still near zero** (-0.13 to +0.04). It is informative in
-   its *tail* and not monotonically across its range, which a threshold flag can exploit and a rank
-   correlation cannot see. That is a real methodological point — a null `rho` does not by itself rule
-   out a useful flag — but it also means the effect rests entirely on the extreme 20%.
-2. **It tracks model weakness, not molecule difficulty.** The gain is largest on CYP2D6 (out-of-fold
-   R² 0.07-0.11, +0.025 to +0.041) and CYP1A2 (R² 0.19, +0.004 to +0.018), and exactly zero on
-   CYP3A4 (R² 0.50), where the fit declines to act. "Shrink harder where the model is bad" is a
-   conclusion a well-fitted global recalibration reaches too.
-3. **Three statistics times twelve cells is enough comparisons to find something.** `gap`'s record is
-   stronger than the other two by more than their spreads, but it has not been checked on a split
-   held out from the whole procedure.
+#### The held-out test, and what killed it
 
-So the honest summary of this pass: quantile calibration fixes the degenerate flag, and with a flag
-that actually discriminates, support-by-distance is confirmed to carry nothing. Prediction-versus-
-read-across disagreement does carry something, which is a different idea than the one this flag was
-built for, and it needs its own validation before anyone acts on it. The flag stays off by default.
+`gap` was the only candidate left, so it was given a clean confirmation: five **scaffold-disjoint**
+blocks, each held out in turn. Everything — the model, the shrinkage floor, and the cutoff (the 20th
+percentile of the development `gap` distribution) — was fitted on the other four blocks only. The
+control is random-equal-count: the same number of held-out molecules flagged at random and shrunk by
+the same floor, averaged over 20 draws.
+
+Two further arms were run through the identical protocol. `topk_mean`, already killed by the sweep,
+as a check on the protocol itself. And `extremity`, which is not a support statistic at all: it flags
+the 20% of molecules whose predictions sit furthest from the prior, using **no neighbour information
+whatsoever**. It is there because `gap` is `|prediction - neighbourhood read-across|`, and for a
+poorly connected molecule the read-across drifts toward the global mean — so `gap` is partly a proxy
+for `|prediction - prior|`, and shrinking a far-out prediction toward the prior helps more than
+shrinking a near one regardless of whether the flag knows any chemistry.
+
+```text
+arm          mean (control - shrunk)   se      cells that shrank   positive
+gap                 +0.0090          0.0024         15 / 20         12 / 15
+extremity           +0.0066          0.0028         15 / 20         11 / 15
+topk_mean           +0.0044          0.0022         15 / 20         10 / 15
+
+gap - extremity:    +0.0024          0.0017   (paired, 1.4 standard errors)
+```
+
+**`extremity` recovers three quarters of `gap`'s effect while knowing nothing about neighbours, and
+the gap between them is 1.4 standard errors.** `gap` is not distinguishable from "shrink the most
+extreme predictions harder" — which is exactly what an affine recalibration with a slope below one
+does, in one parameter, continuously, with no neighbour cache involved.
+
+So the line closes. Every apparent gain in this whole feature decomposes into two things, neither of
+which needs a molecule's neighbours: a global shrink (caught by the shuffled control) and a
+preference for shrinking extreme predictions (caught by the extremity control). The five cells where
+nothing shrank at all are CYP3A4, where the fit set the floor to 1.00 on every block — the strongest
+model, declining the correction entirely.
+
+Note also that `topk_mean` comes out at +0.0044 with se 0.0022 under this protocol, two standard
+errors from zero, despite being independently null in the out-of-fold sweep. That is the protocol's
+own positive bias for any threshold flag, and it is the reason the extremity arm exists: without a
+control that shares the bias, +0.0090 would have read as a result.
 
 Note also what the fit does on CYP3A4, the isoform the model predicts best (out-of-fold R² 0.50): it
 picks a floor of 0.90 to 1.00 and leaves the predictions alone. The identity is in the search space,
@@ -986,8 +1063,23 @@ evaluate-models --models ridge random_forest lightgbm --input morgan --input rdk
   `p' = prior + alpha(support) * (p - prior)`. Needs `--nfolds`, since the curve is
   fitted on out-of-fold predictions. Every model appears twice, once unshrunk and once
   as `<model> [nn-shrunk]`. **It does not work on this dataset, and the flag is off by
-  default for that reason** — see "Does neighbour support predict error?" below before
-  using it.
+  default for that reason** — see "Does neighbour support predict error?" above before
+  using it. The threshold mode steps at `--nn-support-cutoff` (default 0.25).
+  Two CSVs land in the run folder whenever the flag is on, and nothing is written when it is
+  off: `nn_support.csv`, the per-target, per-split summary (`target, split, n, cutoff,
+  flagged, flagged_pct, unsupported_rule, unsupported_rule_pct`, plus the support
+  distribution's `min, q05, q25, median, q75, max, mean`), and `nn_support_molecules.csv`
+  beside it, one row per scored molecule per (target, model, input): `molecule, smiles,
+  target, split, model, input, support, cutoff, flagged, alpha, nn_similarity, nn_id,
+  y_true, prediction_raw, prediction_shrunk`. The molecule and SMILES column names are read
+  from the scored dataset's spec rather than hardcoded. *Every* scored molecule is written,
+  not only the flagged ones, with a boolean `flagged` column — so the file doubles as the
+  support distribution in raw form, and an unflagged row is what makes a flagged one
+  interpretable beside it. `nn_similarity` and `nn_id` name the nearest training neighbour
+  that was actually *available* to that molecule (its own fold's pool for a training row, the
+  whole training split for a validation or blind one), so "flagged, nearest neighbour is
+  OCNT-1685194 at 0.27" is a claim someone can go and check. `--nn-support-report PATH` writes
+  the pair somewhere else; `--no-nn-support-report` writes neither.
 - Every filter and deduplication decision is logged to stderr and summarised in an
   `ensemble filters` table with each model's scores, kept/dropped status and cluster.
 
