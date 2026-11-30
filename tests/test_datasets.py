@@ -9,23 +9,15 @@ from selenocysteine.data_tools import data_cli
 from selenocysteine.data_tools.dataset_spec import DatasetSpec, Source
 from selenocysteine.data_tools.datasets import blind_spec, challenge, parse_selector, registry
 
+# The fixture challenge in tests/fixture_defs, in listing order. `dataset_defs` itself ships empty,
+# so this is the whole registry the suite sees.
 EXPECTED = [
     "train",
     "test",
-    "test_unblinded",
     "tdi_train",
-    "emax_train",
-    "single_concentration_train",
-    "pubchem_aid1851",
     "p450_family",
     "expansionrx",
     "tdc_hlm",
-    "tdc_rlm",
-    "tdc_clearance_microsome_az",
-    "tdc_half_life_obach",
-    "tdc_cyp2c9_substrate",
-    "tdc_cyp2d6_substrate",
-    "tdc_cyp3a4_substrate",
 ]
 
 
@@ -33,14 +25,18 @@ def test_registry_discovers_every_dataset_in_order():
     assert list(registry()) == EXPECTED
 
 
-def test_a_dataset_package_contributes_one_dataset_not_one_per_submodule():
-    # pubchem_aid1851 and p450_family are packages: their fetch/derive code sits beside the spec. Discovery must
-    # take the package's SPEC and leave its implementation alone.
-    import selenocysteine.data_tools.dataset_defs.p450_family as p450
-
-    assert Path(p450.__file__).name == "__init__.py", "p450_family should be a package holding its own code"
+def test_a_dataset_contributes_one_entry_however_many_sources_it_declares():
+    # A dataset may offer several training sources from one file; it is still one dataset, under one name.
     assert [n for n in registry() if n.startswith("p450")] == ["p450_family"]
     assert sorted(registry()["p450_family"].sources) == ["bindingdb", "chembl"]
+
+
+def test_the_shipped_dataset_defs_package_is_empty():
+    # The framework carries no challenge: everything the suite sees comes through $DATASET_DEFS.
+    from selenocysteine.data_tools import dataset_defs
+
+    modules = [p.name for p in Path(dataset_defs.__file__).parent.iterdir() if p.name != "__pycache__"]
+    assert modules == ["__init__.py"], f"dataset_defs should ship empty, found {modules}"
 
 
 def test_dataset_specific_code_lives_under_dataset_defs():

@@ -36,6 +36,6 @@ se plot predictions.csv --plots heldout-skew
 
 ## Adding a plot
 
-Plot kinds live in `src/models/plots.py`: add the drawing function and its name to `PLOT_KINDS`, and both
+Plot kinds live in `src/selenocysteine/models/plots.py`: add the drawing function and its name to `PLOT_KINDS`, and both
 `se run --plots` and `se plot` pick it up. `usable_kinds` decides which kinds a given CSV
 has the columns for.

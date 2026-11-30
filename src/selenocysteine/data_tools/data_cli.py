@@ -70,6 +70,14 @@ def _targets(source: Source, data_dir: Path) -> list[str] | None:
 
 
 def _list(args: argparse.Namespace, datasets: dict[str, Dataset]) -> None:
+    if not datasets:
+        # An empty registry is the shipped state, not a fault: the framework carries no challenge.
+        console.print(
+            "No datasets are defined. A dataset is one module under "
+            "[bold]data_tools/dataset_defs/[/] exporting a [bold]DatasetSpec[/] named SPEC; "
+            "see docs/ADDING_DATA.md, or the example/cyp branch for a worked challenge."
+        )
+        return
     aliases: dict[str, list[str]] = {}
     for alias, name in dataset_alias.load_aliases().items():
         aliases.setdefault(name, []).append(alias)

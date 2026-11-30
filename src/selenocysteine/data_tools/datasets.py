@@ -1,11 +1,20 @@
 """Discovery of the project's dataset definitions.
 
-Every dataset is one module under `data_tools.dataset_defs` exporting a `DatasetSpec` named `SPEC`, holding its
-URL, fetch step, derive step, and training heads. This module finds them; it knows nothing about any particular
-dataset. To add one, add a module there.
+Every dataset is one module exporting a `DatasetSpec` named `SPEC`, holding its URL, fetch step, derive step,
+and training heads. This module finds them; it knows nothing about any particular dataset.
+
+Two places are searched. `data_tools.dataset_defs` is the one in this repository, and it ships empty: the
+framework carries no challenge. `$DATASET_DEFS` names further packages, comma-separated, so a challenge's
+definitions can live in their own repository and still be discovered:
+
+    DATASET_DEFS=my_challenge.datasets se data list
+
+Each name is imported, so it must be on the import path. A name that will not import is an error naming it,
+rather than a silently shorter dataset list.
 """
 
 import importlib
+import os
 import pkgutil
 from functools import cache
 
@@ -32,12 +41,28 @@ def _collect(package) -> list[DatasetSpec]:
     return specs
 
 
+def _one(module, name: str) -> list[DatasetSpec]:
+    """A single module named in $DATASET_DEFS, which must export a SPEC of its own."""
+    spec = getattr(module, "SPEC", None)
+    if not isinstance(spec, DatasetSpec):
+        raise ValueError(f"$DATASET_DEFS names {name!r}, which exports no DatasetSpec named SPEC")
+    return [spec]
+
+
 @cache
 def registry() -> dict[str, DatasetSpec]:
     """Every known dataset by name, in listing order."""
     from selenocysteine.data_tools import dataset_defs
 
     specs = _collect(dataset_defs)
+    for name in (n.strip() for n in os.environ.get("DATASET_DEFS", "").split(",")):
+        if not name:
+            continue
+        try:
+            package = importlib.import_module(name)
+        except ImportError as exc:
+            raise ValueError(f"$DATASET_DEFS names {name!r}, which will not import: {exc}") from None
+        specs.extend(_collect(package) if hasattr(package, "__path__") else _one(package, name))
     specs.sort(key=lambda s: (s.order, s.name))
     datasets: dict[str, DatasetSpec] = {}
     sources: dict[str, str] = {}
@@ -72,7 +97,11 @@ def challenge() -> DatasetSpec:
         return spec
     scored = [s for s in datasets.values() if s.scored]
     if not scored:
-        raise ValueError("no dataset declares scored=True, so there is no challenge to evaluate")
+        raise ValueError(
+            "no dataset declares scored=True, so there is no challenge to evaluate. "
+            "A challenge is a module under data_tools/dataset_defs/ exporting a DatasetSpec with "
+            "scored=True; see docs/ADDING_DATA.md, or the example/cyp branch for a worked one"
+        )
     if len(scored) > 1:
         names = ", ".join(s.name for s in scored)
         raise ValueError(f"several datasets declare scored=True ({names}); set CHALLENGE_DATASET to pick one")

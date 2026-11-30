@@ -60,7 +60,7 @@ se run --models ridge random_forest lightgbm --input morgan --input rdkit \
   moment matching sets the mean and spread outright, so the affine map's effect on them
   is overwritten. For squared error it is the worse of the two unless the supplied
   numbers are genuinely better than what the training labels imply — see
-  `src/models/center_spread.py` for why.
+  `src/selenocysteine/models/center_spread.py` for why.
 - `--nn-uncertainty-scaling`: shrink each prediction toward the per-target training
   mean by how well the molecule is supported by its nearest training neighbours,
   `p' = prior + alpha(support) * (p - prior)`. Needs `--nfolds`, since the curve is

@@ -2,22 +2,39 @@
 
 *Draft.*
 
-Each dataset lives under `src/data_tools/dataset_defs/` and holds everything it needs: its source URL, its
-`fetch` step, an optional `derive` step, the files each writes, and the training heads the result offers
-(`--datasets NAME:TARGET`). Adding a dataset means adding a module there and changing nothing else —
-`data_tools.datasets.registry()` discovers it, `se data list` shows it, and `--datasets` accepts it.
+**`src/selenocysteine/data_tools/dataset_defs/` ships empty.** The framework carries no challenge, so the
+first thing a new challenge needs is its datasets. The CYP Inhibition challenge this project was built
+against is on the **`example/cyp`** branch, which is the worked example to copy from.
+
+A dataset is one module exporting a `DatasetSpec` named `SPEC`, holding everything it needs: its source URL,
+its `fetch` step, an optional `derive` step, the files each writes, and the training heads the result offers
+(`--datasets NAME:TARGET`). Adding one means adding that module and changing nothing else —
+`datasets.registry()` discovers it, `se data list` shows it, and `--datasets` accepts it.
 
 Layout:
 
 | Shape | When |
 |---|---|
 | one module (`train.py`) | a simple dataset |
-| a directory holding its own code next to the spec (`pubchem_aid1851/`, `p450_family/`) | the dataset brings its own crawling or reshaping |
-| a package that just groups related modules (`metabolism/`) | several related datasets |
+| a directory holding its own code next to the spec | the dataset brings its own crawling or reshaping |
+| a package with no `SPEC` of its own | a group of related datasets; discovery recurses |
+
+## Keeping the definitions outside this repository
+
+`$DATASET_DEFS` names further packages to search, comma-separated, so a challenge's definitions can live in
+their own repository and still be discovered:
+
+```bash
+DATASET_DEFS=my_challenge.datasets se data list
+```
+
+Each name is imported, so it has to be on the import path. A name that will not import is an error naming
+it, rather than a silently shorter dataset list. The test suite uses this hook itself
+(`tests/fixture_defs/`), which is the smallest working example of a challenge.
 
 ## The spec
 
-`src/data_tools/dataset_spec.py` is the reference; it has three halves.
+`src/selenocysteine/data_tools/dataset_spec.py` is the reference; it has three halves.
 
 **Obtaining.** `fetch` pulls raw data from the source; `derive` (optional) builds the model-ready table
 from what fetch wrote. Both take the data directory and write under it. `fetched` and `derived` list what
@@ -52,7 +69,7 @@ One dataset declares `scored=True`: the challenge being evaluated. It carries th
 molecule and identifier column names, the suffix trimmed off a target for display, and the name of the
 dataset holding its blinded molecules. `data_tools.datasets.challenge()` returns it, and every evaluator
 reads the scored columns from there rather than holding its own copy, so the target list exists in exactly
-one place (currently `src/data_tools/dataset_defs/train.py`).
+one place (currently the scored dataset module).
 
 Switching challenge is a new scored dataset module plus `CHALLENGE_DATASET` naming it:
 
