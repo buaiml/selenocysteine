@@ -31,6 +31,7 @@ from models.hyperparams import ModelSpec, parse_model_spec
 from models.TabPFN import WIDE_FEATURES as _TABPFN_WIDE
 from models.caruana import fit_caruana_weights
 from models.center_spread import center_spread, load_targets
+from models import nn_support
 from models.plots import PLOT_KINDS, show_terminal, write_files
 from models.recalibrate import apply_affine, recalibrate
 from models.run_log import changed_flags, clean_interrupt, print_split, run_log
@@ -209,7 +210,7 @@ IN_RUN_DIR = Path("@run")
 # Output paths say where a run's files went, not what the experiment was, so they stay out of the folder name.
 _UNNAMED_FLAGS = frozenset({
     "predictions_out", "folds_out", "output_md", "plots_dir", "affine_out", "member_predictions_out",
-    "cache_dir", "data_dir",
+    "cache_dir", "data_dir", "nn_support_report", "nn_support_cache_dir",
 })
 
 
@@ -225,6 +226,205 @@ def _recentred(out: dict, mean: float, std: float, y_len: int, folds: np.ndarray
         "blind": None if out["blind"] is None else center_spread(out["blind"], mean, std),
         "holdout": holdout,
     }
+
+
+#: One row per shrunk prediction set, written by --nn-support-out.
+_NN_COLUMNS = [
+    "target", "model", "input", "split", "seed", "statistic", "mode", "shape", "prior",
+    "n_oof", "mean_alpha", "oof_before", "oof_after", "oof_after_shuffled",
+]
+
+
+#: Suffix pairs a scored dataset may name a label's confidence bounds with, tried in order. Challenges
+#: spell them differently (`_conf_low`/`_conf_high`, `_ci_lower`/`_ci_upper`), and the spec does not
+#: declare them, so they are discovered from the columns rather than assumed.
+_INTERVAL_SUFFIXES = (("_conf_low", "_conf_high"), ("_ci_lower", "_ci_upper"), ("_lower", "_upper"))
+
+
+def _interval_widths(df: pl.DataFrame, target: str, mask: np.ndarray) -> np.ndarray | None:
+    """Each kept row's label confidence-interval width, or None when the dataset carries no bounds.
+
+    A wide interval is a label the neighbourhood should be trusted less for, which is what
+    `--nn-interval-attenuation` damps on. Missing bounds become zero, which attenuates nothing.
+    """
+    for low, high in _INTERVAL_SUFFIXES:
+        if f"{target}{low}" in df.columns and f"{target}{high}" in df.columns:
+            span = (df[f"{target}{high}"].to_numpy() - df[f"{target}{low}"].to_numpy())[mask]
+            return np.nan_to_num(np.asarray(span, dtype=float), nan=0.0, posinf=0.0, neginf=0.0)
+    return None
+
+
+def _nn_context(args: argparse.Namespace, space, train_df: pl.DataFrame, val_df: pl.DataFrame) -> dict:
+    """The neighbour artifact for this run's molecule set, built once before any model is fitted.
+
+    Covers the training split, the held-out validation slice and the blind set in one cache, keyed on
+    the molecule set and the fingerprint parameters, so every fold of every model afterwards reads the
+    same lists. The blind set is included whether or not this run predicts it, so that turning
+    `--predict-blind` on and off does not change the key and rebuild the artifact.
+    """
+    from data_tools.datasets import blind_spec
+
+    train_smiles = standardization.standardize_many(train_df["SMILES"].to_list())
+    val_smiles = standardization.standardize_many(val_df["SMILES"].to_list())
+    blind_smiles: list[str] = []
+    spec = blind_spec()
+    blind_path = None if spec is None else args.data_dir / spec.primary
+    if blind_path is not None and blind_path.is_file():
+        blind_smiles = standardization.standardize_many(
+            pl.read_csv(blind_path, infer_schema_length=None)["SMILES"].to_list()
+        )
+    else:
+        print(
+            f"No blind set at {blind_path}: the neighbour cache covers train and validation only",
+            file=sys.stderr,
+        )
+    molecules = list(dict.fromkeys(train_smiles + val_smiles + blind_smiles))
+    index = {s: i for i, s in enumerate(molecules)}
+    train_nodes = np.array([index[s] for s in train_smiles])
+    val_nodes = np.array([index[s] for s in val_smiles])
+    blind_nodes = np.array([index[s] for s in blind_smiles])
+    # Candidates are every molecule the training table holds: the split a run trains on is a subset of
+    # it, and which subset is a per-fold mask over the cached lists rather than another neighbour search.
+    pool_rows = sorted(set(train_nodes.tolist()) | set(val_nodes.tolist()))
+    cache, built = nn_support.load_or_build(
+        molecules, pool_rows, space=space, identity=args.nn_identity, top_n=args.nn_support_top_n,
+        cache_dir=args.nn_support_cache_dir, rebuild=args.nn_support_rebuild,
+    )
+    excluded = cache.exclusions
+    print(
+        f"[nn-support] {args.nn_similarity} over {len(molecules)} molecules against a {len(cache.pool_rows)}-molecule "
+        f"pool, top-{cache.top_n} lists {'built' if built else 'read'} ({args.nn_support_cache_dir}/{cache.key}.npz); "
+        f"excluded {excluded.get('self', 0)} self, {excluded.get('twin', 0)} identity twins and "
+        f"{excluded.get('near_identity', 0)} near-identities at >= {cache.near_identity}",
+        file=sys.stderr,
+    )
+    return {
+        "cache": cache,
+        "position": {int(row): place for place, row in enumerate(cache.pool_rows.tolist())},
+        "train_nodes": train_nodes, "val_nodes": val_nodes, "blind_nodes": blind_nodes,
+    }
+
+
+def _nn_pool(context: dict, nodes: np.ndarray, values: np.ndarray | None = None) -> np.ndarray:
+    """A mask over pool positions for `nodes`, or those positions' `values` when given."""
+    size = len(context["cache"].pool_rows)
+    if values is None:
+        mask = np.zeros(size, dtype=bool)
+        for node in nodes.tolist():
+            mask[context["position"][int(node)]] = True
+        return mask
+    filled = np.zeros(size, dtype=float)
+    for node, value in zip(nodes.tolist(), values.tolist()):
+        filled[context["position"][int(node)]] = value
+    return filled
+
+
+def _nn_target(args: argparse.Namespace, context: dict, data: dict, intervals: np.ndarray | None) -> dict:
+    """Everything one target's shrinkage needs, derived from the cached lists by masking alone.
+
+    Builds each fold's pool (the rows that fold's models actually fitted on), the fold-honest support
+    of every training row, and the validation and blind support on the same scale.
+    """
+    folds = data["fold_ids"]
+    nodes = context["train_nodes"][data["train_mask"]]
+    labels = data["y_train"]
+    keys = np.unique(folds).tolist()
+    prepared = {
+        "folds": folds,
+        "nodes": nodes,
+        "val_nodes": context["val_nodes"][data["val_mask"]],
+        "blind_nodes": context["blind_nodes"],
+        # One pool per fold: the rows that fold's models were actually fitted on.
+        "pools": {k: _nn_pool(context, nodes[folds != k]) for k in keys},
+        "labels": {k: _nn_pool(context, nodes[folds != k], labels[folds != k]) for k in keys},
+        "widths": None if intervals is None else {
+            k: _nn_pool(context, nodes[folds != k], intervals[folds != k]) for k in keys
+        },
+        # The whole training split, which is what a model predicting validation or blind rows saw.
+        "full_pool": _nn_pool(context, nodes),
+        "full_labels": _nn_pool(context, nodes, labels),
+        "full_widths": None if intervals is None else _nn_pool(context, nodes, intervals),
+        "common": {
+            "k": args.nn_support_k, "statistic": args.nn_support_statistic,
+            "threshold": args.nn_support_threshold,
+        },
+    }
+    shallow = sum(
+        nn_support.shallow_rows(context["cache"], nodes[folds == k], prepared["pools"][k], args.nn_support_k)
+        for k in keys
+    )
+    if shallow:
+        print(
+            f"[nn-support] {shallow} training rows have fewer than {args.nn_support_k} usable neighbours in their "
+            f"cached top-{context['cache'].top_n} list; raise --nn-support-top-n or their support is padded with zeros",
+            file=sys.stderr,
+        )
+    return prepared
+
+
+def _nn_values(
+    args: argparse.Namespace, context: dict, prepared: dict, split: str, predictions: np.ndarray | None = None,
+    statistic: dict | None = None,
+) -> np.ndarray:
+    """The support values for one split, on the scale the fitted curve expects.
+
+    A training row is measured against its own fold's pool, which is the only honest pool for it. A
+    validation or blind row is predicted by models that between them saw the whole split, so measuring
+    it against everything reads systematically higher than the out-of-fold values the curve was fitted
+    on; `--nn-pool-matching matched` averages it over the same per-fold pools instead, and `full`
+    keeps the larger, more optimistic number.
+
+    `statistic` overrides what is measured, for the report's raw neighbour counts alongside the
+    statistic the run actually shrinks on.
+    """
+    cache, pools = context["cache"], prepared["pools"]
+    common = statistic if statistic is not None else prepared["common"]
+    if split == "oof":
+        folds, nodes = prepared["folds"], prepared["nodes"]
+        out = np.zeros(len(nodes), dtype=float)
+        for k, pool in pools.items():
+            rows = folds == k
+            out[rows] = nn_support.support(
+                cache, nodes[rows], pool, pool_labels=prepared["labels"][k],
+                predictions=None if predictions is None else predictions[rows], **common,
+            )
+        return out
+    nodes = prepared["val_nodes"] if split == "val" else prepared["blind_nodes"]
+    if args.nn_pool_matching == "full":
+        return nn_support.support(
+            cache, nodes, prepared["full_pool"], pool_labels=prepared["full_labels"],
+            predictions=predictions, **common,
+        )
+    return np.mean(np.stack([
+        nn_support.support(
+            cache, nodes, pool, pool_labels=prepared["labels"][k], predictions=predictions, **common,
+        )
+        for k, pool in pools.items()
+    ]), axis=0)
+
+
+def _nn_attenuation(args: argparse.Namespace, context: dict, prepared: dict, split: str) -> np.ndarray | None:
+    """The interval-width damping factor for one split, or None when `--nn-interval-attenuation` is off."""
+    scale = args.nn_interval_attenuation
+    if scale is None or prepared["widths"] is None:
+        return None
+    cache, k, pools = context["cache"], args.nn_support_k, prepared["pools"]
+    if split == "oof":
+        folds, nodes = prepared["folds"], prepared["nodes"]
+        out = np.ones(len(nodes), dtype=float)
+        for fold, pool in pools.items():
+            rows = folds == fold
+            out[rows] = nn_support.interval_attenuation(
+                cache, nodes[rows], pool, prepared["widths"][fold], scale, k,
+            )
+        return out
+    nodes = prepared["val_nodes"] if split == "val" else prepared["blind_nodes"]
+    if args.nn_pool_matching == "full":
+        return nn_support.interval_attenuation(cache, nodes, prepared["full_pool"], prepared["full_widths"], scale, k)
+    return np.mean(np.stack([
+        nn_support.interval_attenuation(cache, nodes, pool, prepared["widths"][fold], scale, k)
+        for fold, pool in pools.items()
+    ]), axis=0)
 
 
 def _resolve_out(value: Path | None, run_dir: Path, name: str) -> Path | None:
@@ -744,6 +944,57 @@ def _print_affine(log: list[dict[str, object]]) -> None:
     console.print(table)
 
 
+def _print_nn(log: list[dict[str, object]], report: list[dict[str, object]], objective: str) -> None:
+    """Print the fitted shrinkage curves, the premise correlation behind them, and the support per split.
+
+    Two columns decide whether any of this earned its place.
+
+    `rho` is Spearman's correlation between a molecule's support and its out-of-fold absolute error:
+    solidly negative means more support goes with less error, near zero means the statistic does not
+    know which molecules the model gets wrong, and positive means it points the wrong way.
+
+    `shuffled` is the same shrinkage with the support values permuted across molecules. Pulling a
+    noisy prediction toward the mean lowers absolute error on its own, so `shrunk` beating `raw` is
+    not evidence of anything; only `shrunk` beating `shuffled` is. Where the two are equal the gain is
+    a global shrink, which `--affine-recalibration` does in one parameter instead of several hundred.
+    """
+    table = Table(
+        box=box.SIMPLE_HEAD, header_style="bold cyan",
+        title="Neighbour-support shrinkage", title_style="bold",
+    )
+    for column, justify in (("target", "left"), ("model", "left"), ("input", "left"), ("curve", "left"),
+                            ("rho(support, |err|)", "right"), ("mean alpha", "right"),
+                            (f"raw {objective}", "right"), ("shrunk", "right"), ("shuffled", "right")):
+        table.add_column(column, justify=justify, overflow="fold")
+    for row in log:
+        rho = float(row["rho_support_error"])
+        colour = "green" if rho < -0.2 else ("yellow" if rho < -0.05 else "red")
+        shrunk, control = float(row["oof_after"]), float(row["oof_after_shuffled"])
+        beat = "green" if shrunk < control * 0.99 else "red"
+        table.add_row(
+            escape(_label(str(row["target"]))), escape(str(row["model"])), escape(_short(str(row["input"]))),
+            escape(str(row["shape"])), f"[{colour}]{rho:+.3f}[/]", f"{row['mean_alpha']:.3f}",
+            f"{row['oof_before']:.4f}", f"[{beat}]{shrunk:.4f}[/]", f"{control:.4f}",
+        )
+    console.print()
+    _print(table)
+
+    splits = Table(box=box.SIMPLE_HEAD, header_style="bold cyan", title="Support per split", title_style="bold")
+    for column, justify in (("target", "left"), ("split", "left"), ("n", "right"), ("flagged", "right"),
+                            ("unsupported rule", "right"), ("q05", "right"), ("median", "right"),
+                            ("q75", "right"), ("max", "right")):
+        splits.add_column(column, justify=justify, overflow="fold")
+    for row in report:
+        splits.add_row(
+            escape(_label(str(row["target"]))), str(row["split"]), str(row["n"]),
+            f"{row['flagged']} ({row['flagged_pct']:.1f}%)",
+            f"{row['unsupported_rule']} ({row['unsupported_rule_pct']:.1f}%)",
+            f"{row['q05']:.3f}", f"{row['median']:.3f}", f"{row['q75']:.3f}", f"{row['max']:.3f}",
+        )
+    console.print()
+    _print(splits)
+
+
 def _print_stacks(reports: list[tuple[str, str, str, list[str], np.ndarray, float, dict[str, float]]]) -> None:
     """Print each stacker's per-model weights; share is the weight over the sum of absolute weights."""
     table = Table(box=box.SIMPLE_HEAD, header_style="bold cyan", title_style="bold", padding=(0, 1), pad_edge=False)
@@ -899,6 +1150,7 @@ def main() -> None:
         "out-of-fold scaling. The transformed predictions are what the run exports, and each model is also scored "
         "untransformed for comparison. Cannot be combined with --affine-recalibration",
     )
+    nn_support.add_arguments(parser)
     parser.add_argument(
         "--affine-out",
         type=Path,
@@ -1106,6 +1358,28 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, run_dir: Pat
             "--center-spread and --affine-recalibration are competing calibrations: moment matching sets the "
             "mean and spread outright, so whatever the affine map did to them is overwritten. Pick one"
         )
+    if args.nn_uncertainty_scaling and args.nfolds is None:
+        parser.error("--nn-uncertainty-scaling requires --nfolds (the shrinkage curve is fitted on out-of-fold predictions)")
+    if args.nn_uncertainty_scaling and args.center_spread is not None:
+        parser.error(
+            "--nn-uncertainty-scaling and --center-spread are competing transforms: shrinking each prediction "
+            "toward the prior changes the spread that moment matching had just set. Pick one"
+        )
+    if args.nn_uncertainty_scaling and args.nn_support_k < 1:
+        parser.error(f"--nn-support-k must be >= 1, got {args.nn_support_k}")
+    if args.nn_uncertainty_scaling and args.nn_support_top_n < args.nn_support_k:
+        parser.error(
+            f"--nn-support-top-n ({args.nn_support_top_n}) must be at least --nn-support-k ({args.nn_support_k}); "
+            "it should be several times larger, since a fold's pool is a subset of the cached candidates"
+        )
+    if args.nn_support_report is not None and not args.nn_uncertainty_scaling:
+        parser.error("--nn-support-report requires --nn-uncertainty-scaling (there is no support measured otherwise)")
+    nn_space = None
+    if args.nn_uncertainty_scaling:
+        try:
+            nn_space = nn_support.resolve_space(args.nn_similarity)
+        except ValueError as exc:
+            parser.error(str(exc))
     if "affine" in (args.plots or []) and args.nfolds is None:
         parser.error("--plots affine requires --nfolds (the map it draws is fitted on out-of-fold predictions)")
     if args.affine_out is not None and not args.affine_recalibration:
@@ -1237,6 +1511,8 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, run_dir: Pat
     )
     print(f"load_data(split_type={args.split!r}, seed={args.seed}): {len(val_df)} val / {len(train_df)} train molecules", file=sys.stderr)
 
+    nn_context = None if nn_space is None else _nn_context(args, nn_space, train_df, val_df)
+
     folds = None
     if args.nfolds is not None:
         try:
@@ -1285,6 +1561,12 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, run_dir: Pat
     affine_log: list[dict[str, object]] = []
     member_rows: list[dict[str, object]] = []
     uncentred: set[str] = set()
+    # target -> everything its shrinkage needs, derived once from the cached neighbour lists
+    nn_prepared: dict[str, dict] = {}
+    # one _NN_COLUMNS row per shrunk prediction set, and the per-split support report
+    nn_log: list[dict[str, object]] = []
+    nn_report: dict[tuple[str, str], tuple[np.ndarray, np.ndarray]] = {}
+    nn_shapes: dict[str, nn_support.Shape] = {}
     # target -> (model, input) -> {val row index: prediction}
     corr_preds: dict[str, dict[tuple[str, str], dict[int, float]]] = {}
     # (model, input) -> target -> prediction per blind row
@@ -1347,6 +1629,50 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, run_dir: Pat
                 _score_only(target, name, input_label, out, data)
                 name = f"{name} [centered]"
                 out = _recentred(out, *centre_targets[target], len(data["y_train"]), data["fold_ids"])
+        if args.nn_uncertainty_scaling and data.get("nn") is not None:
+            prepared = data["nn"]
+            pooled = _oof_pooled(out["holdout"], data["fold_ids"], len(data["y_train"]))
+            oof_support = _nn_values(args, nn_context, prepared, "oof", pooled)
+            val_support = _nn_values(args, nn_context, prepared, "val", out["val"])
+            blind_support = (
+                None if out["blind"] is None
+                else _nn_values(args, nn_context, prepared, "blind", out["blind"])
+            )
+            if args.nn_support_shuffle:
+                # The control. Permuting support across molecules keeps the amount of shrinkage and
+                # destroys which molecules get it, so a gain that survives was never about the chemistry.
+                oof_support = nn_support.shuffled(oof_support, args.seed)
+                val_support = nn_support.shuffled(val_support, args.seed + 1)
+                blind_support = None if blind_support is None else nn_support.shuffled(blind_support, args.seed + 2)
+            rho = nn_support.premise_check(oof_support, pooled, data["y_train"])
+            attenuation = {
+                split: factor for split, factor in (
+                    (s, _nn_attenuation(args, nn_context, prepared, s)) for s in ("oof", "val", "blind")
+                ) if factor is not None
+            }
+            _score_only(target, name, input_label, out, data)
+            shrunk, curve, nn_stats = nn_support.shrink_predictions(
+                out, data["y_train"], data["fold_ids"], oof_support, val_support, blind_support,
+                mode=args.nn_support_mode, metric=args.nn_support_objective, count=args.nn_support_k,
+                shape=nn_support.shape_from_args(args, oof_support), attenuation=attenuation or None,
+            )
+            name = f"{name} [nn-shrunk]"
+            out = shrunk
+            nn_shapes[target] = curve
+            nn_log.append(dict(zip(_NN_COLUMNS, (
+                target, name, input_label, args.split, args.seed, args.nn_support_statistic,
+                args.nn_support_mode, curve.describe(), nn_stats["prior"], len(data["y_train"]),
+                nn_stats["mean_alpha"], nn_stats["oof_before"], nn_stats["oof_after"],
+                nn_stats["oof_after_shuffled"],
+            ))) | {"rho_support_error": rho})
+            counts = {"k": args.nn_support_k, "statistic": "count", "threshold": args.nn_support_threshold}
+            for split, values in (("train", oof_support), ("validation", val_support), ("test", blind_support)):
+                if values is None or (target, split) in nn_report:
+                    continue
+                nn_report[(target, split)] = (values, _nn_values(
+                    args, nn_context, prepared, {"train": "oof", "validation": "val", "test": "blind"}[split],
+                    statistic=counts,
+                ))
         predictions = out["val"]
         y_val = data["y_val"]
         metrics = _compute_metrics(pl.Series("actual", y_val.tolist()), pl.Series("prediction", predictions.tolist()))
@@ -1452,6 +1778,12 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, run_dir: Pat
                     "y_train": y_train, "y_val": y_val, "fold_ids": fold_ids, "train_mask": train_mask,
                     "val_mask": val_mask, "val_index": val_index, "val_smiles": val_smiles,
                 }
+                if nn_context is not None and fold_ids is not None:
+                    # Support is derived per target because the pool is: a model for one isoform only ever
+                    # sees the rows labelled for it, which is a quarter to a half of the table.
+                    data["nn"] = nn_prepared.get(target) or nn_prepared.setdefault(
+                        target, _nn_target(args, nn_context, data, _interval_widths(train_df, target, train_mask)),
+                    )
                 prior = target_data.setdefault(target, data)
                 if prior is not data and not (
                     np.array_equal(prior["train_mask"], train_mask) and np.array_equal(prior["val_mask"], val_mask)
@@ -1563,6 +1895,17 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, run_dir: Pat
             sys.exit(1)
         print(f"Wrote {len(affine_log)} affine recalibration maps to {args.affine_out}", file=sys.stderr)
 
+    if nn_log:
+        support_rows = nn_support.report_rows(nn_report, nn_shapes)
+        _print_nn(nn_log, support_rows, args.nn_support_objective)
+        if args.nn_support_report is not None:
+            try:
+                nn_support.write_report(args.nn_support_report, support_rows)
+            except OSError as exc:
+                print(str(exc), file=sys.stderr)
+                sys.exit(1)
+            print(f"Wrote {len(support_rows)} support rows to {args.nn_support_report}", file=sys.stderr)
+
     reverse = not _LOWER_IS_BETTER[args.sort_by]
 
     def _sort_key(r: tuple[str, str, str, dict[str, float]]) -> tuple[str, float]:
@@ -1577,6 +1920,11 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, run_dir: Pat
         + f"  [dim]split[/]={args.split}  [dim]seed[/]={args.seed}"
         + (f"  [dim]dimred[/]={escape(' '.join(args.dimred))}" if args.dimred else "")
         + (f"  [dim]center-spread[/]={escape(args.center_spread.name)}" if args.center_spread else "")
+        + (
+            f"  [dim]nn-support[/]={args.nn_support_statistic}/{args.nn_support_mode}"
+            + ("/shuffled" if args.nn_support_shuffle else "")
+            if args.nn_uncertainty_scaling else ""
+        )
         + (f"  [dim]nseeds[/]={args.nseeds}" if args.nseeds > 1 else "")
         + (f"  [dim]ensemble[/]={method}" if ensembling else "")
         + (f"  [dim]cv-filter[/]={'+'.join(filters)}" if filters else "")

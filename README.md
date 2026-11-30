@@ -229,6 +229,168 @@ even fan-in is a congeneric expansion, which is the structure this blind set was
 parents. Both directions are computed on the full sets, never the probe's sample, since subsampling either
 side shrinks the image for reasons unrelated to chemistry.
 
+### Does neighbour support predict error?
+
+No. This section is the measurement behind `--nn-uncertainty-scaling`, and it is a null result.
+
+The idea the flag implements is standard: a molecule far from everything in the training set is one
+the model is likely to be confidently wrong about, so predictions for poorly supported molecules
+should be pulled toward the per-target training mean. The premise that makes it work is that support
+predicts error. Here is that premise, measured — Spearman's rho between a molecule's fold-excluded
+support and its absolute out-of-fold error, over five similarity spaces, with a random-forest model
+on RDKit descriptors and 5 random folds. **The flag needs a solidly negative number.**
+
+```text
+space              statistic    CYP1A2   CYP2C9   CYP2D6   CYP3A4     mean
+ecfp4              max-sim       0.071    0.000    0.045   -0.103    0.003
+ecfp4              top5-sim      0.048   -0.039    0.051   -0.113   -0.013
+ecfp4              -spread      -0.115   -0.022   -0.017   -0.063   -0.054
+ecfp4              -|p-ra|      -0.034    0.027    0.003   -0.009   -0.003
+ecfp4              -|y-ra|      -0.555   -0.483   -0.568   -0.330   -0.484
+maccs              max-sim       0.026   -0.013   -0.004   -0.025   -0.004
+maccs              -spread      -0.151    0.002   -0.025   -0.093   -0.067
+maccs              -|y-ra|      -0.624   -0.500   -0.589   -0.396   -0.527
+avalon             max-sim      -0.057    0.010    0.050   -0.081   -0.020
+avalon             -spread      -0.105   -0.063   -0.017   -0.077   -0.066
+embed:rdkit        max-sim      -0.045    0.038    0.084   -0.034    0.011
+embed:rdkit        top5-sim     -0.056   -0.019    0.101   -0.028   -0.000
+embed:rdkit        -spread      -0.166   -0.043    0.005   -0.099   -0.076
+embed:rdkit        -|p-ra|      -0.121   -0.033   -0.045   -0.099   -0.074
+embed:rdkit        -|y-ra|      -0.676   -0.552   -0.646   -0.531   -0.601
+embed:count_morgan max-sim       0.040    0.017    0.006   -0.080   -0.004
+embed:count_morgan -spread      -0.056   -0.015   -0.036   -0.073   -0.045
+```
+
+`max-sim` is the nearest training neighbour's similarity, `top5-sim` the mean of the five nearest,
+`-spread` minus the similarity-weighted standard deviation of those five neighbours' labels,
+`-|p-ra|` minus the distance from the model's prediction to the neighbourhood's weighted label mean,
+and `-|y-ra|` the same against the molecule's *own label*.
+
+Three things to read off it:
+
+1. **Distance to the training set carries no information about error.** `max-sim` runs from -0.103 to
+   +0.084 and averages zero in every space, with the sign flipping between isoforms. This is not an
+   artefact of a bad fingerprint: RDKit-descriptor cosine, which transfers labels between neighbours
+   far better than ECFP4 does, is no better here (+0.011). A compound with few close measured
+   neighbours is not thereby less reliably predicted. Two other entrants measured the same thing
+   independently and got the same answer.
+2. **Disagreement within the neighbourhood is weakly informative where distance is not.** `-spread`
+   is correctly signed in 17 of 20 cells and averages -0.05 to -0.08 — real, consistent, and far too
+   weak to act on.
+3. **The statistic that does correlate is not computable at prediction time.** `-|y-ra|` reaches
+   -0.68, which reproduces the "read-across residual predicts error" result reported elsewhere. It
+   uses the molecule's own label: it says which *measured* labels sit off their neighbourhood, which
+   is a data-quality diagnostic, not a feature. Its label-free surrogate `-|p-ra|` keeps almost none
+   of it (-0.003 to -0.074), because a model that already averages locally mostly agrees with the
+   read-across.
+
+The shrinkage still lowers error, and that is the trap. Pulling a noisy unbiased prediction toward
+the mean lowers absolute error whatever decides which molecules get pulled. Out of fold, per isoform,
+with the curve fitted on the other folds (xgboost on RDKit descriptors, 5 folds, ST-RAE):
+
+```text
+isoform   rho    mean alpha   raw      shrunk   support shuffled
+CYP1A2   +0.063     0.753     0.9071   0.8902   0.8907
+CYP2C9   -0.058     0.855     0.8665   0.8614   0.8610
+CYP2D6   +0.041     0.452     1.0077   0.9608   0.9637
+CYP3A4   -0.123     0.990     0.6656   0.6657   0.6659
+```
+
+Shrinking beats the raw predictions on three isoforms — and **permuting the support values across
+molecules reproduces the entire gain, to four decimal places.** There is no support-targeting left
+once the global shrink is accounted for. `--affine-recalibration` achieves the same thing with one
+parameter instead of a fitted curve, and says what it is doing.
+
+Head to head, the same run with each statistic and mode (out-of-fold ST-RAE, shrunk / shuffled; a
+statistic has earned its place only where the first number is clearly below the second):
+
+```text
+statistic / mode              CYP1A2            CYP2C9            CYP2D6            CYP3A4
+topk_mean / ramp         0.8902 / 0.8907   0.8614 / 0.8610   0.9608 / 0.9637   0.6657 / 0.6659
+spread    / ramp         0.8894 / 0.8911   0.8608 / 0.8633   0.9645 / 0.9671   0.6662 / 0.6669
+count     / threshold    0.8913 / 0.8913   0.8610 / 0.8610   0.9632 / 0.9632   0.6656 / 0.6656
+topk_mean / ramp (rdkit) 0.8948 / 0.8917   0.8617 / 0.8607   0.9666 / 0.9694   0.6659 / 0.6656
+raw, unshrunk            0.9071            0.8665            1.0077            0.6656
+```
+
+`spread` — neighbourhood disagreement — is the only statistic that beats its own control on all four
+isoforms, which matches its being the only correctly-signed column in the premise table. The margin
+is 0.002 to 0.003 ST-RAE, about a fifth of what the plain global shrink delivers and well inside
+what a different seed moves. `topk_mean` splits two-two, and in RDKit-descriptor space it loses to
+its control on three of four.
+
+`count / threshold` is the user's original "5 neighbours above 0.9" rule, and it reproduces its
+control **exactly** — identical to four decimal places on every isoform. That is not a coincidence or
+a weak effect: no molecule in the dataset has five neighbours above 0.9, so the support value is the
+same constant for every molecule, permuting constants changes nothing, and the fitted "curve" is one
+global multiplier. Its `rho` column prints `nan` for the same reason — a constant has no correlation
+with anything. The hard cliff is a global shrink wearing an applicability-domain costume.
+
+Note also what the fit does on CYP3A4, the isoform the model predicts best (out-of-fold R² 0.50): it
+picks a floor of 0.90 to 1.00 and leaves the predictions alone. The identity is in the search space,
+and where shrinkage cannot help, the fit declines to shrink. That is the design working, not a bug.
+
+Two more numbers the flag reports, which are findings in their own right:
+
+- **The "5 neighbours above Tanimoto 0.9" rule flags 100% of every split and every isoform**
+  (1115/1115 train, 981/981 validation, 750/750 test on CYP1A2, and likewise for the rest). The whole
+  training set holds 7 pairs above 0.9. A threshold there is not a filter, it is a constant.
+- **The blind set is better supported than the training set, not worse.** Median top-5 similarity, by
+  split: CYP1A2 0.295 train / 0.287 validation / 0.336 test; CYP3A4 0.340 / 0.319 / 0.355. The same
+  ordering holds on all four. Whatever the blind molecules are, they are not an extrapolation — which
+  matches the analog-expansion picture in "The neighbour image" above, and is a second reason an
+  applicability-domain correction has nothing to bite on.
+
+One trap worth naming, since it would bias the shrinkage silently. An out-of-fold support value is
+measured against a pool with one fold removed, while a validation or blind molecule is predicted by
+models that between them saw the whole training split. Measured against everything, the same blind
+molecules read about 4% higher (CYP1A2 test median 0.350 against the full pool, 0.336 averaged over
+the fold pools; CYP3A4 0.372 against 0.355). A curve whose knees were fitted on the lower
+distribution and applied to the higher one shrinks too little exactly where the run is scored.
+`--nn-pool-matching matched`, the default, measures validation and blind molecules against each
+fold's pool in turn and averages, which puts both distributions on one scale; `full` keeps the
+larger number and the bias.
+
+The machinery is kept because the measurement is worth being able to repeat — on another split,
+another similarity space, or another challenge, where the answer may differ. It is off by default.
+
+#### The neighbour cache
+
+Support is read off one artifact computed once per molecule set, never per model run and never per
+fold. It lives in `<FEATURE_FOLDER>/nn_support/<key>.npz`, beside the feature cache it is the
+analogue of, with a readable `<key>.json` sidecar holding the space, the list depth and the exclusion
+counts. `--nn-support-cache-dir` puts it somewhere else.
+
+It stores, for every molecule in the training split, the validation slice and the blind set, that
+molecule's top-N nearest candidates among the *training table's* rows: their similarities, their row
+ids and the identity key of every row. Narrowing to one fold and one target is then a boolean mask
+over those lists — a filter, not another neighbour search — which is what keeps the cost to one
+build however many models and folds a run fits. `--nn-support-top-n` (128 by default) sets the
+depth; it must stay well above `--nn-support-k`, because a fold's pool is a subset of the cached
+candidates and roughly a fifth of a list survives the filter for a sparsely labelled target. A run
+warns on stderr when any molecule has fewer than k usable neighbours left.
+
+Fold ids are deliberately *not* stored. A fold assignment depends on the run's seed, fold count and
+split type, so caching it would make the artifact run-specific, which is the opposite of the point.
+Row ids are the stable primitive and the run supplies its own fold mask over them.
+
+`<key>` is a SHA-256 over the exact molecule set and its order, which rows form the candidate pool,
+the similarity space and its parameters, the identity scheme, the list depth, the near-identity
+cutoff and the artifact's format version. Any of those changing is a different key and a rebuild, so
+a stale cache cannot be silently reused; to force one anyway, pass `--nn-support-rebuild` or delete
+the `.npz` and `.json`.
+
+**Leakage control.** A molecule never supports itself, and neither do its near-duplicates. Positional
+self-exclusion is not enough: ECFP4 is computed without chirality, so a stereoisomer of the query has
+an *identical* fingerprint while carrying a label that can differ by orders of magnitude. Every
+candidate sharing the query's InChIKey connectivity block is therefore dropped, and, as a second
+line, so is every candidate at similarity >= 0.999 whose key the scheme happened to miss. On the real
+data this catches six near-duplicate pairs — quinidine/quinine (2.56 log units apart on CYP2D6),
+omeprazole/esomeprazole, bupivacaine/levobupivacaine and three more stereoisomer pairs — four of them
+inside the training table, for 8 twin exclusions on top of the 4905 self-exclusions. Every run prints
+the three counts to stderr. Raw SMILES comparison or row-index exclusion would have caught none of
+the six, since all six canonicalize to different SMILES.
+
 ### The scored dataset
 
 One dataset declares `scored=True`: the challenge being evaluated. It carries the target columns, the
@@ -720,6 +882,13 @@ evaluate-models --models ridge random_forest lightgbm --input morgan --input rdk
   is overwritten. For squared error it is the worse of the two unless the supplied
   numbers are genuinely better than what the training labels imply — see
   `src/models/center_spread.py` for why.
+- `--nn-uncertainty-scaling`: shrink each prediction toward the per-target training
+  mean by how well the molecule is supported by its nearest training neighbours,
+  `p' = prior + alpha(support) * (p - prior)`. Needs `--nfolds`, since the curve is
+  fitted on out-of-fold predictions. Every model appears twice, once unshrunk and once
+  as `<model> [nn-shrunk]`. **It does not work on this dataset, and the flag is off by
+  default for that reason** — see "Does neighbour support predict error?" below before
+  using it.
 - Every filter and deduplication decision is logged to stderr and summarised in an
   `ensemble filters` table with each model's scores, kept/dropped status and cluster.
 
