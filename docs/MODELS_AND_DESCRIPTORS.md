@@ -229,18 +229,3 @@ large columns would otherwise be the entire distance; binary metrics see the
 bits unscaled. `weights` defaults to `distance`, so the nearest analogue counts
 for more than the tenth one. It has no `random_state`, so `--nseeds` fits it
 once.
-
-
-## Splits
-
-`data_tools.load.load_data` supports `random`, `scaffold` (Bemis-Murcko), `butina` (Tanimoto cluster),
-`blind_histogram` and `analog_series` train/val splits; `evaluate-models` exposes them as `--split` and
-`--seed`. `blind_histogram` makes the validation slice match the nearest-neighbour similarity distribution
-of the blinded set; `analog_series` holds out analogues of the most potent compounds while keeping those
-parents in train, reproducing how the CYP blind set was built. Both need the blinded file present.
-
-`blind_histogram` holds out 75% novel scaffolds rather than 100%, so it scores lower than `scaffold` and
-is not comparable to it: it says how much the pinned split understates performance, it is not a reporting
-axis. Measured here with `evaluate-models` over three feature models, the shift averaged -0.0134 (range
--0.0095 to -0.0204) and the model ranking did not change. That measurement is this evaluator's; it says
-nothing about a fine-tuned encoder under `fm train --split-strategy blind_histogram`.
