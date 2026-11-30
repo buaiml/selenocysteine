@@ -90,8 +90,3 @@ evaluate-models --models ridge random_forest lightgbm --input morgan --input rdk
 Stackers are fitted only on out-of-fold predictions, never on predictions the base
 models saw in training. Validation informs selection, so validation metrics are
 development results.
-
-Feature models do not use auxiliary target columns, but can use embeddings from auxiliary-trained
-checkpoints (`chemprop[...]`, `unimol[...]`, `atom_jepa[...]`, `atom_jepa_bio[...]` inputs). Checkpoints
-must not have been trained on held-out labels. Record their resolved paths and hashes, keep weights
-immutable, and use fresh caches when changing them.
