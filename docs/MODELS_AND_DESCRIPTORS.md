@@ -154,15 +154,6 @@ A cached embedding covers the molecules that were embedded into it, so a run ask
 it needs the weights back: `the weights are needed to embed the rest`. `representations --check` shows
 what is cached and how complete each one is.
 
-**A fine-tuned encoder carries whatever it was trained on into the features.** The models here never see
-an auxiliary label as a target — `evaluate-models` fits one model per scored target — but an embedding
-from a checkpoint that was fine-tuned on held-out molecules puts those labels into the input matrix,
-where no split can take them out again. So a checkpoint used as an input must not have been trained on
-anything the run holds out. Keep the weights immutable, record the resolved path and hash of the ones a
-result came from, and embed into a fresh cache when they change: a cache stem names the weights' size and
-mtime, so overwriting a checkpoint in place is the one way to get rows from two different encoders under
-one name.
-
 ## Models
 
 
