@@ -227,17 +227,4 @@ the project relies on them directly for its scientific results; the full depende
 | rich | MIT | Console output |
 | tqdm | MPL-2.0 and MIT | Progress bars |
 | huggingface_hub | Apache-2.0 | Fetching released weights and datasets |
-
-### Structure prediction (`src/structure/`)
-
-This package is a local smoke-test harness that drives external co-folding engines; it does not
-include their models or weights.
-
-| Component | License | Used for |
-| --- | --- | --- |
-| Boltz-2 (https://github.com/jwohlwend/boltz) | MIT | Fallback co-folding engine; its YAML input schema is used verbatim |
-| IntelliFold-2 | check upstream before redistributing | Primary co-folding engine; AlphaFold 3-style JSON input schema |
-| Protenix | check upstream before redistributing | Named as the production variant for explicit covalent bonds |
-| gemmi | **MPL-2.0** | mmCIF parsing; file-level copyleft, keep any modified gemmi source under MPL |
-| py3Dmol / 3Dmol.js | MIT / BSD-3-Clause | Interactive complex rendering (Rego & Koes, Bioinformatics 2015) |
-| matplotlib | PSF-based (matplotlib license) | Static figures |
+| matplotlib | matplotlib license (PSF-based) | Figures |
