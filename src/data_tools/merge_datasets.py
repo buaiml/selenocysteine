@@ -149,14 +149,14 @@ def merge(
     # Stereoisomers are different molecules: collapse on the full InChIKey, not the skeleton.
     table = collapse_duplicates(table, heads, key=_STEREO_KEY).sort(_STEREO_KEY)
 
-    if split_strategy == "blind_matched":
-        # The held-out slices imitate the blind set's regime instead of holding out
-        # whole scaffold families. The blind molecules themselves are the reference,
-        # so this needs test_path. Opt-in only: the default stays `scaffold`, which
-        # is the split every recorded result is reported against.
+    if split_strategy == "blind_histogram":
+        # The held-out slices match the blind set's nearest-neighbour similarity distribution
+        # instead of holding out whole scaffold families. The blind molecules themselves are
+        # the reference, so this needs test_path. Opt-in only: the default stays `scaffold`,
+        # which is the split every recorded result is reported against.
         if test_path is None or not test_path.exists():
             raise ValueError(
-                "split_strategy='blind_matched' needs the blind set as its reference; "
+                "split_strategy='blind_histogram' needs the blind set as its reference; "
                 f"test_path {test_path} is missing"
             )
         reference = pl.read_csv(test_path, infer_schema_length=None)["SMILES"].to_list()

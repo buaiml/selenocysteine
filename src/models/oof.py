@@ -1033,6 +1033,13 @@ def main() -> None:
     if not isinstance(model_params, dict):
         parser.error("--model-params must be a JSON object")
 
+    # run_oof checks this too, but only once it is running: the CLI should refuse a bad
+    # name before any data is read, the way it refuses an unknown --input-names.
+    try:
+        parse_model_spec(args.model_name)
+    except ValueError as exc:
+        parser.error(f"argument --model-name: {exc}")
+
     if args.input_names is None:
         parser.error("--input-names is required")
     unknown = [

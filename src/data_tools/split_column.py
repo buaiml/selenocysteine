@@ -186,6 +186,7 @@ def blindlike_targets(reference_smiles: list[str], pool_smiles: list[str]) -> di
         "unseen_scaffold_fraction": float(np.mean(novel)) if novel else 0.0,
         "median_nn": float(np.median(similarity)) if len(similarity) else 0.0,
         "n_reference": float(len(reference_smiles)),
+        "histogram": _histogram(similarity),
     }
 
 
@@ -211,10 +212,40 @@ def _proximity_outside_group(
     return out
 
 
+_NN_BINS = np.linspace(0.0, 1.0, 21)  # 0.05-wide bands, the granularity the reports compare on
+
+
+def _histogram(values, bins=_NN_BINS) -> np.ndarray:
+    """Normalised histogram of nearest-neighbour similarities, so slices of different sizes compare."""
+    counts, _ = np.histogram(np.asarray(list(values), dtype=float), bins=bins)
+    total = counts.sum()
+    return counts / total if total else counts.astype(float)
+
+
+def _median_cost(target_median: float):
+    """Cost that centres the running median on the reference's."""
+    def cost(values) -> float:
+        return abs(float(np.median(list(values))) - target_median)
+    return cost
+
+
+def _histogram_cost(target: np.ndarray):
+    """Cost that matches the whole similarity distribution, not just its centre.
+
+    Total-variation distance between the running and reference histograms. Matching only the median
+    leaves the held-out slice free to pile up in bands the reference barely occupies, which is the
+    failure the leaderboard reports describe (a validation set 65% inside 0.3-0.5 against 4.8% of the
+    blind set, with both medians on target).
+    """
+    def cost(values) -> float:
+        return float(np.abs(_histogram(values) - target).sum())
+    return cost
+
+
 def _select_units(
     units: list[list[int]],
     proximity: dict[int, np.ndarray],
-    target_median: float,
+    cost_fn,
     n_needed: int,
     seed: int,
     candidates_per_step: int = 200,
@@ -240,7 +271,7 @@ def _select_units(
     taken = 0
 
     def cost_of(values: np.ndarray) -> float:
-        return abs(float(np.median(pooled + list(values))) - target_median)
+        return cost_fn(pooled + list(values))
 
     while remaining and taken < n_needed:
         room = n_needed - taken
@@ -301,6 +332,10 @@ def assign_blindlike_splits(
     CYP set is only the first of those. Selecting which families to hold out, and
     holding part of some families back, matches both axes at once.
 
+    Given `reference_smiles`, the selection matches that set's whole nearest-neighbour
+    similarity distribution. Given bare `targets`, which name only a centre, it matches
+    the median instead.
+
     Eligibility follows `assign_splits`: only molecules carrying a scored label
     can enter val or test, and auxiliary-only molecules always go to train.
     """
@@ -322,9 +357,11 @@ def assign_blindlike_splits(
 
     required = ("unseen_scaffold_fraction", "median_nn")
     resolved: dict[str, float] = {}
+    reference_histogram = None
     if reference_smiles is not None and not (targets and all(k in targets for k in required)):
         measured = blindlike_targets(reference_smiles, pool_smiles)
         resolved = {key: measured[key] for key in required}
+        reference_histogram = measured["histogram"]
         print(
             f"targets from reference (n={int(measured['n_reference'])}): "
             f"unseen scaffolds {resolved['unseen_scaffold_fraction']:.3f}, "
@@ -364,9 +401,14 @@ def assign_blindlike_splits(
     whole_proximity = {
         n: np.array([proximity[i] for i in unit]) for n, unit in enumerate(whole_units)
     }
-    chosen_whole = _select_units(
-        whole_units, whole_proximity, targets["median_nn"], n_unseen, seed
+    # A reference set describes a whole distribution, so match it; bare targets only name a centre.
+    cost_fn = (
+        _histogram_cost(reference_histogram)
+        if reference_histogram is not None
+        else _median_cost(targets["median_nn"])
     )
+
+    chosen_whole = _select_units(whole_units, whole_proximity, cost_fn, n_unseen, seed)
 
     # Partial families: one member stays behind, so the scaffold is still in train.
     spoken_for = {i for unit in chosen_whole for i in unit}
@@ -381,7 +423,7 @@ def assign_blindlike_splits(
     chosen_partial = _select_units(
         partial_units,
         partial_proximity,
-        targets["median_nn"],
+        cost_fn,
         n_seen,
         seed + 1,
         truncate=True,
@@ -413,8 +455,20 @@ def assign_blindlike_splits(
             held_val + held_test, train_rows, fingerprints, scaffolds
         ),
     }
+    if reference_histogram is not None:
+        achieved_nn = _nearest_neighbour(
+            [fingerprints[i] for i in held_val + held_test], [fingerprints[i] for i in train_rows]
+        )
+        report["histogram_distance"] = float(np.abs(_histogram(achieved_nn) - reference_histogram).sum())
+        report["reference_histogram"] = reference_histogram.tolist()
+        report["achieved_histogram"] = _histogram(achieved_nn).tolist()
+        print(
+            f"similarity-distribution distance to reference: {report['histogram_distance']:.3f} "
+            "(0 = identical, 2 = disjoint)",
+            file=sys.stderr,
+        )
     print(
-        f"blind-matched split (seed {seed}): "
+        f"blind-histogram split (seed {seed}): "
         f"{assignment.count('train')} train / {len(held_val)} val / {len(held_test)} test; "
         f"held out unseen scaffolds {report['achieved']['unseen_scaffold_fraction']:.3f} "
         f"(target {targets['unseen_scaffold_fraction']:.3f}), "
@@ -423,6 +477,100 @@ def assign_blindlike_splits(
         file=sys.stderr,
     )
     return pl.Series(_BLINDLIKE_COLUMN, assignment), report
+
+
+_ANALOG_COLUMN = "split_analog_series"
+
+
+def assign_analog_series_splits(
+    df: pl.DataFrame,
+    scored_columns: list[str],
+    *,
+    n_parents: int = 25,
+    max_analogs: int = 20,
+    similarity: float = 0.35,
+    seed: int = 45,
+) -> tuple[pl.Series, dict]:
+    """Hold out analogues of the most potent compounds, reproducing how the blind set was built.
+
+    The blind CYP set is an analogue expansion: ~75 potent parents, each surrounded by catalogue
+    neighbours, with the parents themselves left in train. Matching a similarity *distribution*
+    reproduces how far the held-out molecules sit from train; this reproduces why they sit there.
+
+    Parents are the `n_parents` most potent molecules of each scored column. They stay in train,
+    exactly as the real parents did. Their neighbours above `similarity` go to validation, so the
+    model is asked the question the submission asked: interpolate around a known hit.
+
+    Selection never reads a candidate's own label, only the parent's, so the held-out slice is not
+    enriched for potency by construction.
+    """
+    present = [c for c in scored_columns if c in df.columns]
+    if not present:
+        raise ValueError(f"None of the scored columns {scored_columns} are in the table")
+
+    smiles = df["SMILES"].to_list()
+    fingerprints = _morgan_fingerprints(smiles)
+    has_scored = df.select(pl.any_horizontal([pl.col(c).is_not_null() for c in present]))[:, 0]
+    eligible = {i for i, flag in enumerate(has_scored.to_list()) if flag}
+
+    parents: list[int] = []
+    for column in present:
+        values = df[column].to_list()
+        ranked = sorted(
+            (i for i, v in enumerate(values) if v is not None and i not in parents),
+            key=lambda i: values[i],
+            reverse=True,
+        )
+        parents.extend(ranked[:n_parents])
+    parents = sorted(set(parents))
+
+    from rdkit import DataStructs  # type: ignore[import]
+
+    rng = random.Random(seed)
+    assignment = ["train"] * len(df)
+    taken: set[int] = set()
+    series: dict[int, list[int]] = {}
+    # Parents are claimed first so no parent can be held out as another parent's analogue.
+    claimed = set(parents)
+    for parent in parents:
+        reference = fingerprints[parent]
+        if reference is None:
+            continue
+        scored = []
+        for i in eligible - claimed - taken:
+            if fingerprints[i] is None:
+                continue
+            tanimoto = DataStructs.TanimotoSimilarity(reference, fingerprints[i])
+            if tanimoto >= similarity:
+                scored.append((tanimoto, i))
+        scored.sort(reverse=True)
+        chosen = [i for _, i in scored[:max_analogs]]
+        if not chosen:
+            continue
+        series[parent] = chosen
+        for i in chosen:
+            assignment[i] = "val"
+            taken.add(i)
+
+    held = [i for i, label in enumerate(assignment) if label == "val"]
+    train_rows = [i for i, label in enumerate(assignment) if label == "train" and i in eligible]
+    scaffolds = {i: _scaffold_of(smiles[i], i) for i in range(len(df))}
+    fingerprint_map = {i: fingerprints[i] for i in range(len(df))}
+    report = {
+        "n_parents": float(len(series)),
+        "n_held_out": float(len(held)),
+        "mean_series_size": float(np.mean([len(v) for v in series.values()])) if series else 0.0,
+        "achieved": _slice_statistics(held, train_rows, fingerprint_map, scaffolds),
+    }
+    rng.shuffle(held)
+    print(
+        f"analog-series split (seed {seed}): {len(series)} parents kept in train, "
+        f"{len(held)} analogues held out (mean series {report['mean_series_size']:.1f}); "
+        f"unseen scaffolds {report['achieved']['unseen_scaffold_fraction']:.3f}, "
+        f"median NN {report['achieved']['median_nn']:.3f}",
+        file=sys.stderr,
+    )
+    return pl.Series(_ANALOG_COLUMN, assignment), report
 
 
 def _scored_default() -> list[str]:

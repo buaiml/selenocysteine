@@ -8,7 +8,13 @@ import numpy as np
 import polars as pl
 
 from data_tools.datasets import blind_spec, challenge
-from data_tools.split_column import _butina_groups, _scaffold_groups, _scored_default, assign_blindlike_splits
+from data_tools.split_column import (
+    _butina_groups,
+    _scaffold_groups,
+    _scored_default,
+    assign_analog_series_splits,
+    assign_blindlike_splits,
+)
 from data_tools.paths import DATA_DIR
 
 _DEFAULT_DATA_DIR = DATA_DIR
@@ -158,13 +164,13 @@ def _butina_split(
     return df[train_indices], df[val_indices]
 
 
-def _blind_matched_split(
+def _blind_histogram_split(
     df: pl.DataFrame, val_fraction: float, seed: int, test_path: Path
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """Hold out a slice whose regime imitates the blind set (data/test.csv)."""
+    """Hold out a slice whose nearest-neighbour similarity distribution imitates the blind set."""
     if not test_path.exists():
         raise ValueError(
-            f"split_type='blind_matched' needs the blind set as its reference; {test_path} is missing"
+            f"split_type='blind_histogram' needs the blind set as its reference; {test_path} is missing"
         )
     reference = pl.read_csv(test_path, infer_schema_length=_INFER_ALL)["SMILES"].to_list()
     splits, _ = assign_blindlike_splits(
@@ -181,9 +187,20 @@ def _blind_matched_split(
     return df[train_idx], df[val_idx]
 
 
+def _analog_series_split(df: pl.DataFrame, seed: int) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Hold out analogues of the most potent compounds, mirroring the blind set's construction."""
+    splits, _ = assign_analog_series_splits(df, _scored_default(), seed=seed)
+    held = (splits == "val").to_list()
+    train_idx = [i for i, h in enumerate(held) if not h]
+    val_idx = [i for i, h in enumerate(held) if h]
+    return df[train_idx], df[val_idx]
+
+
 def load_data(
     *,
-    split_type: Literal["random", "scaffold", "butina", "blind_matched"] = "random",
+    split_type: Literal[
+        "random", "scaffold", "butina", "blind_histogram", "analog_series"
+    ] = "random",
     val_fraction: float = 0.2,
     seed: int = 42,
     butina_cutoff: float = 0.4,
@@ -195,8 +212,10 @@ def load_data(
       'random'   — seeded random split (default)
       'scaffold' — Bemis-Murcko scaffold split; no scaffold leakage
       'butina'   — Butina/Taylor cluster split on Morgan fps; no similar molecules span both splits
-      'blind_matched' — held-out slice imitates data/test.csv (75% novel scaffolds, close to train);
-                        scores ~0.013 lower than 'scaffold' and is not comparable to it
+      'blind_histogram' — held-out slice matches the nearest-neighbour similarity distribution of
+                        data/test.csv; not comparable to 'scaffold' results
+      'analog_series' — holds out analogues of the most potent compounds, keeping those parents in
+                        train, reproducing how the blind set was built
     """
     df = load_train(data_dir / train_file())
 
@@ -204,8 +223,10 @@ def load_data(
         return _scaffold_split(df, val_fraction, seed)
     if split_type == "butina":
         return _butina_split(df, val_fraction, seed, butina_cutoff)
-    if split_type == "blind_matched":
-        return _blind_matched_split(df, val_fraction, seed, data_dir / test_file())
+    if split_type == "blind_histogram":
+        return _blind_histogram_split(df, val_fraction, seed, data_dir / test_file())
+    if split_type == "analog_series":
+        return _analog_series_split(df, seed)
     return _random_split(df, val_fraction, seed)
 
 

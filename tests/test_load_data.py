@@ -1,4 +1,4 @@
-"""load_data's blind_matched strategy, the one evaluate-models exposes via --split."""
+"""load_data's blind_histogram strategy, the one evaluate-models exposes via --split."""
 
 import polars as pl
 import pytest
@@ -25,17 +25,17 @@ def _write(data_dir, train_smiles, blind_smiles):
     )
 
 
-def test_blind_matched_partitions_train_and_holds_something_out(tmp_path):
+def test_blind_histogram_partitions_train_and_holds_something_out(tmp_path):
     train_smiles = BENZENES + PYRIDINES + THIOPHENES + ALIPHATICS
     _write(tmp_path, train_smiles, ["CCc1ccccc1C", "CCCCCCCO"])
-    train_df, val_df = load_data(split_type="blind_matched", val_fraction=0.25, seed=0, data_dir=tmp_path)
+    train_df, val_df = load_data(split_type="blind_histogram", val_fraction=0.25, seed=0, data_dir=tmp_path)
     assert len(train_df) + len(val_df) == len(train_smiles)
     assert len(val_df) > 0
     assert not set(train_df["SMILES"]) & set(val_df["SMILES"])
 
 
-def test_blind_matched_requires_the_blind_set(tmp_path):
+def test_blind_histogram_requires_the_blind_set(tmp_path):
     _write(tmp_path, BENZENES + PYRIDINES, ["Cc1ccccc1"])
     (tmp_path / test_file()).unlink()
     with pytest.raises(ValueError, match="needs the blind set as its reference"):
-        load_data(split_type="blind_matched", data_dir=tmp_path)
+        load_data(split_type="blind_histogram", data_dir=tmp_path)

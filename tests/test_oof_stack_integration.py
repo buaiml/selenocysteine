@@ -4,6 +4,7 @@ import numpy as np
 import polars as pl
 import pytest
 
+import models
 from models.stack import fit_nnls_stack
 import models.oof as oof
 from polars.testing import assert_frame_equal
@@ -84,7 +85,7 @@ def load_oof_fixture(monkeypatch: pytest.MonkeyPatch):
             indices = X[:, 0].astype(int) - 1
             return self.values[indices]
     
-    monkeypatch.setitem(oof.REGISTRY, "fake_model", FakeModel)
+    monkeypatch.setitem(models.REGISTRY, "fake_model", FakeModel)
 
     return data, truth, targets, model_predictions, instances
 

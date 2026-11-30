@@ -10,6 +10,7 @@ import pytest
 from polars.testing import assert_frame_equal
 
 from data_tools.datasets import challenge
+import models
 import models.validation as validation
 from models.validation import (
     validation_prediction,
@@ -68,7 +69,7 @@ def test_validation_predictions_and_truth(
         def predict(self, X):
             return X[:, 0] # Return the fake SMILES-length feature.
 
-    monkeypatch.setitem(validation.REGISTRY, "fake_model", FakeModel)
+    monkeypatch.setitem(models.REGISTRY, "fake_model", FakeModel)
 
     result, truth = validation_prediction(
         df=df,
@@ -156,7 +157,7 @@ def test_validation_respects_pinned_split(tmp_path, monkeypatch):
             self.X_val = X.copy()
             return X[:, 0] # Return the fake SMILES-length feature.
 
-    monkeypatch.setitem(validation.REGISTRY, "fake_model", FakeModel)
+    monkeypatch.setitem(models.REGISTRY, "fake_model", FakeModel)
 
     result, truth = validation_prediction(
         df=df,
@@ -232,7 +233,7 @@ def test_validation_handles_missing_labels(tmp_path, monkeypatch):
             self.X_val = X.copy()
             return X[:, 0] # Return the fake SMILES-length feature.
 
-    monkeypatch.setitem(validation.REGISTRY, "fake_model", FakeModel)
+    monkeypatch.setitem(models.REGISTRY, "fake_model", FakeModel)
 
     result, truth = validation_prediction(
         df=df,
@@ -472,7 +473,7 @@ def test_validation_rejects_invalid_features(
         def predict(self, X):
             return X[:, 0] # Return the fake SMILES-length feature.
 
-    monkeypatch.setitem(validation.REGISTRY, "fake_model", FakeModel)
+    monkeypatch.setitem(models.REGISTRY, "fake_model", FakeModel)
 
     with pytest.raises(ValueError, match=message):
         validation_prediction(
@@ -539,7 +540,7 @@ def test_validation_rejects_invalid_predictions(
         def predict(self, X):
             return bad_output
             
-    monkeypatch.setitem(validation.REGISTRY, "fake_model", FakeModel)
+    monkeypatch.setitem(models.REGISTRY, "fake_model", FakeModel)
 
     with pytest.raises(ValueError, match=message):
         validation_prediction(
