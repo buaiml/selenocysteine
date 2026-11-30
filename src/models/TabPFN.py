@@ -17,7 +17,7 @@ import numpy as np
 from models.base import CYPModel
 from models.hyperparams import Float, Int
 
-# Above this many features evaluate-models warns when no --dimred is given.
+# Above this many features `run` warns when no --dimred is given.
 WIDE_FEATURES = 256
 
 

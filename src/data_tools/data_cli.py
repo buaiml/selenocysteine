@@ -255,10 +255,5 @@ def _run(argv: list[str] | None) -> None:
         sys.exit(1)
 
 
-def download_all() -> None:
-    """Entry point for download-data: `data fetch all`, passing any extra arguments (such as --redownload) through."""
-    main(["fetch", "all", *sys.argv[1:]])
-
-
 if __name__ == "__main__":
     main()

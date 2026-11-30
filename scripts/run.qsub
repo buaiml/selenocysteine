@@ -1,7 +1,7 @@
 #!/bin/bash -l
-#$ -N evaluate_models
+#$ -N run
 #$ -j y
-#$ -o evaluate_models.qlog
+#$ -o run.qlog
 #$ -l h_rt=12:00:00
 #$ -l gpus=1
 #$ -l gpu_c=9.0               # keep: older GPUs lack kernels for our torch build
@@ -14,5 +14,5 @@ source .venv/bin/activate
 
 python -c "import omegaconf;from unimol_tools import UniMolRepr; print('Unimol Environment Successfully Found')"
 
-# Extra args pass through: qsub scripts/evaluate_models.qsub --input chemeleon --models decision_tree
-evaluate-models "$@"
+# Every argument goes to `run`: qsub scripts/run.qsub --input chemeleon --models decision_tree
+run "$@"

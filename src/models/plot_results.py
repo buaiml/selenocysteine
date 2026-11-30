@@ -1,4 +1,4 @@
-"""CLI that draws the evaluate-models diagnostic plots from a saved predictions CSV."""
+"""CLI that draws the `run` diagnostic plots from a saved predictions CSV."""
 
 import argparse
 import sys
@@ -9,11 +9,12 @@ from data_tools.paths import DATA_DIR, RESULTS_DIR
 
 
 def main() -> None:
-    """Entry point for the plot-results CLI."""
+    """Entry point for the `plot` CLI."""
     parser = argparse.ArgumentParser(
-        description="Plot results saved by `evaluate-models --predictions-out`; same plots as its --plots flag."
+        prog="plot",
+        description="Plot results saved by `run --predictions-out`; same plots as its --plots flag."
     )
-    parser.add_argument("predictions", type=Path, help="Predictions CSV written by evaluate-models --predictions-out")
+    parser.add_argument("predictions", type=Path, help="Predictions CSV written by `run --predictions-out`")
     parser.add_argument(
         "--plots", nargs="+", choices=PLOT_KINDS, default=PLOT_KINDS,
         help="Plots to draw (default: all that the inputs allow). heldout-skew needs only the predictions CSV; "

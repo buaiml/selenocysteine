@@ -13,17 +13,15 @@ requires-python = ">=3.11,<3.15"
 dynamic = ["version", "dependencies"]
 
 [project.scripts]
-download-data = "data_tools.data_cli:download_all"
-evaluate-models = "models.evaluate:main"
-plot-results = "models.plot_results:main"
-motif-report = "data_tools.motif_report:main"
-representations = "data_tools.representations_cli:main"
-foundation-model = "models.foundation_model:main"
-fm = "models.foundation_model:main"
 data = "data_tools.data_cli:main"
-list-runs = "models.run_log:main"
-download-leaderboard = "data_tools.download_leaderboard:main"
-leaderboard-lit = "data_tools.leaderboard_lit:main"
+fm = "models.foundation_model:main"
+foundation-model = "models.foundation_model:main"
+rep = "data_tools.representations_cli:main"
+representations = "data_tools.representations_cli:main"
+run = "models.evaluate:main"
+plot = "models.plot_results:main"
+logs = "models.run_log:main"
+leaderboard = "data_tools.leaderboard_cli:main"
 
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements.txt"]}

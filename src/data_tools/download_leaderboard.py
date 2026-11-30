@@ -168,7 +168,7 @@ def parse_selection(text: str, boards: list[Leaderboard]) -> list[Leaderboard]:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(prog="leaderboard download", description=__doc__.split("\n\n")[0])
     parser.add_argument("--url", default=os.environ.get(URL_ENV), help=f"challenge Space (default: ${URL_ENV})")
     parser.add_argument("--list", action="store_true", help="only list the available leaderboards")
     parser.add_argument("--all", action="store_true", help="download every leaderboard without asking")
