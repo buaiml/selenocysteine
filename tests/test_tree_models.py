@@ -47,7 +47,9 @@ def test_real_estimator_fit_predict(name, configured):
 
 
 def test_registry_order_and_tree_model_names():
-    assert list(REGISTRY) == ["decision_tree", "ridge", "random_forest", "lightgbm", "xgboost", "tabpfn"]
+    assert list(REGISTRY) == [
+        "decision_tree", "ridge", "random_forest", "lightgbm", "xgboost", "knn", "tabpfn",
+    ]
     for name in ["random_forest", "lightgbm", "xgboost"]:
         assert REGISTRY[name].name == name
         assert issubclass(REGISTRY[name], CYPModel)

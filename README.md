@@ -628,6 +628,7 @@ scaling or PCA. Select models with `evaluate-models --models <name> ...`.
 | `random_forest` | sklearn RandomForestRegressor | 200 trees, unlimited depth, min leaf=1, all features |
 | `lightgbm` | LightGBM LGBMRegressor | 200 trees, rate=0.05, 31 leaves, unlimited depth, min child=20 |
 | `xgboost` | XGBoost XGBRegressor | 200 trees, rate=0.05, depth=6, hist trees |
+| `knn` | sklearn KNeighborsRegressor | k=10, distance-weighted, metric=auto |
 | `tabpfn` | TabPFN TabPFNRegressor | n_estimators=auto, temperature=auto, device=auto, seed=42 |
 
 The three ensemble wrappers default to `random_state=42` and `n_jobs=1`. Random Forest runs on CPU; LightGBM and XGBoost default to `device="auto"` (CUDA when a GPU is visible, else CPU).
@@ -651,6 +652,20 @@ pretraining feature limit.
 
 `tabpfn` is always registered. Its constructor defers `import tabpfn`, so listing it
 costs nothing, but the package must be installed to construct it. It runs with its defaults, untuned.
+
+`knn` is a plain k-nearest-neighbour regressor, and its distance is the whole
+model. `metric="auto"` (the default) looks at the feature matrix in `fit`: an
+all-binary one (`morgan`, `maccs`, `avalon`) gets `jaccard`, which on binary
+vectors is `1 - Tanimoto`, so this is Tanimoto kNN; anything else gets
+`euclidean`. The choice is printed once per run, never made silently. Name a
+metric to decide yourself: `knn[metric=tanimoto]`, or `euclidean`, `manhattan`,
+`cosine`, `minkowski` (with `p`). Every non-binary metric is computed on columns
+standardized by a `StandardScaler` fitted on the training rows, because
+unscaled RDKit and Mordred descriptors differ by orders of magnitude and a few
+large columns would otherwise be the entire distance; binary metrics see the
+bits unscaled. `weights` defaults to `distance`, so the nearest analogue counts
+for more than the tenth one. It has no `random_state`, so `--nseeds` fits it
+once.
 
 ## Splits
 
