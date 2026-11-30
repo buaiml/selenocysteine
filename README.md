@@ -1215,3 +1215,8 @@ label-transfer block from the open-code submission of Jackson Burns,
 and the fold-restricted candidate pool are his. The emitted columns, the retrieval space, the
 sorting fix, the caching and the identity-based twin blanking are not; see
 `THIRD_PARTY_NOTICES.md`.
+
+`THIRD_PARTY_NOTICES.md` also lists the pretrained weights this project downloads (CheMeleon,
+Monroe, Uni-Mol, Atom-JEPA, TabPFN) and their licenses, the published methods implemented here
+(ensemble selection, recalibration, neighbour support, GFN2-xTB), the literature behind the
+pharmacophore block, and the standardization chains taken from other entrants' method reports.
