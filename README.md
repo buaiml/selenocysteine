@@ -319,12 +319,111 @@ is 0.002 to 0.003 ST-RAE, about a fifth of what the plain global shrink delivers
 what a different seed moves. `topk_mean` splits two-two, and in RDKit-descriptor space it loses to
 its control on three of four.
 
-`count / threshold` is the user's original "5 neighbours above 0.9" rule, and it reproduces its
-control **exactly** — identical to four decimal places on every isoform. That is not a coincidence or
-a weak effect: no molecule in the dataset has five neighbours above 0.9, so the support value is the
-same constant for every molecule, permuting constants changes nothing, and the fitted "curve" is one
+`count / threshold` is the original "5 neighbours above 0.9" rule, and it reproduces its control
+**exactly** — identical to four decimal places on every isoform. That is not a coincidence or a weak
+effect: no molecule in the dataset has five neighbours above 0.9, so the support value is the same
+constant for every molecule, permuting constants changes nothing, and the fitted "curve" is one
 global multiplier. Its `rho` column prints `nan` for the same reason — a constant has no correlation
 with anything. The hard cliff is a global shrink wearing an applicability-domain costume.
+
+#### Calibrating the threshold by quantile
+
+A fixed similarity cutoff is a claim about chemistry, and the claim fails here. The fix is to stop
+treating it as a constant and solve for it: `--nn-support-flag-fraction 0.2` asks for "the
+least-supported 20%" and takes the cutoff from that quantile of the support distribution, whatever
+units the statistic happens to be in. `--nn-support-flag-population` says which molecules the
+fraction is a fraction *of* — `test` (the default) uses the blind set, which is what the flag is
+applied to at prediction time but does make the cutoff depend on the blind molecules; `pooled` uses
+train, validation and blind together and keeps the blind set out of the calibration.
+
+This is what makes the flag discriminate at all, and it is a precondition for the flag carrying
+information — not evidence that it does. The control that answers the second question is
+`oof_after_random`, printed as the `random` column: the fitted alpha values permuted across
+molecules, so the same number of predictions are shrunk by the same amounts and only *which* ones
+changes. For a thresholded flag that is exactly "shrink a randomly chosen 20% instead".
+
+First, what the cutoff turns out to be. Solving for the least-supported fraction of the **blind set**
+(xgboost on RDKit descriptors, 5 folds, ECFP4 top-5 mean similarity):
+
+```text
+fraction   CYP1A2   CYP2C9   CYP2D6   CYP3A4
+    10%     0.261    0.255    0.252    0.292
+    20%     0.280    0.281    0.268    0.313
+    30%     0.297    0.296    0.280    0.330
+```
+
+So "the least-supported 20% of the test set" means **Tanimoto 0.27 to 0.31**, not 0.9. The rule as
+originally written was off by a factor of three, which is why it flagged everything.
+
+The cutoff does not transfer across splits, and the direction is informative. At 20% on test:
+
+```text
+statistic    target   test    train   validation
+topk_mean    CYP1A2   20.0%   36.1%      43.8%
+topk_mean    CYP2C9   20.0%   22.1%      37.6%
+topk_mean    CYP2D6   20.0%   32.8%      33.6%
+topk_mean    CYP3A4   20.0%   30.6%      45.4%
+spread       CYP1A2   20.0%   21.7%      19.0%
+spread       CYP2C9   20.0%   16.1%      11.8%
+spread       CYP2D6   20.0%   17.9%      15.1%
+spread       CYP3A4   20.0%   15.5%      11.4%
+count        (every)   0.0%    0.0%       0.0%
+```
+
+A cutoff calibrated to flag a fifth of the blind set flags a third to a half of the training and
+validation molecules, because the blind set is the better-supported population (see the medians
+above). Calibrating on one split and applying to another therefore changes what fraction gets
+shrunk, which is a reason to say plainly which population the quantile was taken over.
+`--nn-support-flag-population pooled` keeps the blind set out of it at the cost of not hitting the
+asked-for fraction on test exactly. The label-based `spread` statistic transfers far better, since
+its distribution is more alike across splits.
+
+`count` is the instructive row: its cutoff solves to 0.0 and it flags **nothing** at any fraction.
+Quantile calibration cannot rescue a constant — every molecule has zero neighbours above 0.9, so
+there is no quantile to cut at. That closes the original question cleanly: the 0.9 rule was not
+merely badly placed, the statistic it is built on has no variation to place a threshold in.
+
+Now the part that matters: does flagging the worst-supported 20% beat flagging a *random* 20%?
+Three seeds (a fresh train/validation split and fresh folds each time) by four isoforms, out of
+fold, ST-RAE, cutoff solved at 20% of the blind set:
+
+```text
+statistic    mean (shrunk - random)   sd       beats random   loses to random
+topk_mean           +0.0040          0.0055       6 / 12           2 / 12
+spread              +0.0026          0.0052       4 / 12           2 / 12
+gap                 +0.0122          0.0125       8 / 12           0 / 12
+```
+
+**Distance-based support still does not survive its control.** `topk_mean` averages +0.004 ST-RAE
+over a random flag with an sd larger than half the mean, and loses outright on two of twelve. So
+does `spread`. Flagging the least-supported fifth is, within noise, the same as flagging any fifth —
+which is the answer the previous test could not give, because the flag it was testing was a constant.
+
+**The one statistic that survives is `gap`, and it is not an applicability-domain statistic.** It
+measures the distance between the model's own prediction and the similarity-weighted mean of its
+neighbours' labels: not "is this molecule far from the training set" but "do two estimators disagree
+about it". It beats the random control on 8 of 12 cells and loses on none, by an average of 0.012
+ST-RAE. The four cells it does not win are ones where the fitted floor came out at 1.00 — the fit
+declined to shrink anything at all, which is the identity, not a failure.
+
+Three reasons to treat that as a lead rather than a result:
+
+1. **Its Spearman correlation with error is still near zero** (-0.13 to +0.04). It is informative in
+   its *tail* and not monotonically across its range, which a threshold flag can exploit and a rank
+   correlation cannot see. That is a real methodological point — a null `rho` does not by itself rule
+   out a useful flag — but it also means the effect rests entirely on the extreme 20%.
+2. **It tracks model weakness, not molecule difficulty.** The gain is largest on CYP2D6 (out-of-fold
+   R² 0.07-0.11, +0.025 to +0.041) and CYP1A2 (R² 0.19, +0.004 to +0.018), and exactly zero on
+   CYP3A4 (R² 0.50), where the fit declines to act. "Shrink harder where the model is bad" is a
+   conclusion a well-fitted global recalibration reaches too.
+3. **Three statistics times twelve cells is enough comparisons to find something.** `gap`'s record is
+   stronger than the other two by more than their spreads, but it has not been checked on a split
+   held out from the whole procedure.
+
+So the honest summary of this pass: quantile calibration fixes the degenerate flag, and with a flag
+that actually discriminates, support-by-distance is confirmed to carry nothing. Prediction-versus-
+read-across disagreement does carry something, which is a different idea than the one this flag was
+built for, and it needs its own validation before anyone acts on it. The flag stays off by default.
 
 Note also what the fit does on CYP3A4, the isoform the model predicts best (out-of-fold R² 0.50): it
 picks a floor of 0.90 to 1.00 and leaves the predictions alone. The identity is in the search space,

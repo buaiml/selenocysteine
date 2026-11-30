@@ -361,9 +361,141 @@ def test_logistic_rises_between_the_same_bounds():
 
 
 def test_threshold_mode_is_the_binary_rule():
-    curve = Shape(mode="threshold", floor=0.3, count=5)
+    curve = Shape(mode="threshold", floor=0.3, cutoff=5)
     assert curve.alpha(np.array([0.0, 4.0, 4.9])) == pytest.approx(0.3)
     assert curve.alpha(np.array([5.0, 9.0])) == pytest.approx(1.0)
+
+
+# --- quantile-calibrated thresholds ---------------------------------------------------------------
+
+
+def test_solve_cutoff_flags_the_asked_for_fraction():
+    values = np.linspace(0.0, 1.0, 1000)
+    for fraction in (0.1, 0.2, 0.3, 0.5):
+        cutoff = nn_support.solve_cutoff(values, fraction)
+        flagged = (values < cutoff).mean()
+        assert flagged == pytest.approx(fraction, abs=0.01)
+
+
+def test_solve_cutoff_works_on_any_distribution_shape():
+    """The point of calibrating by quantile: it does not care what the statistic's units are."""
+    rng = np.random.default_rng(7)
+    for values in (rng.normal(0.3, 0.05, 2000), -rng.exponential(1.0, 2000), rng.uniform(5, 9, 2000)):
+        cutoff = nn_support.solve_cutoff(values, 0.2)
+        assert (values < cutoff).mean() == pytest.approx(0.2, abs=0.02)
+
+
+def test_solve_cutoff_rejects_degenerate_fractions():
+    for fraction in (0.0, 1.0, -0.1, 1.5):
+        with pytest.raises(ValueError, match="strictly between 0 and 1"):
+            nn_support.solve_cutoff(np.linspace(0, 1, 10), fraction)
+
+
+def test_a_constant_statistic_cannot_be_calibrated_into_a_flag():
+    """Why the 0.9 rule was degenerate: with no variation there is no quantile to cut at.
+
+    Every molecule has the same neighbour count, so whatever cutoff is solved either flags all of
+    them or none, and permuting the values changes nothing.
+    """
+    constant = np.zeros(500)
+    cutoff = nn_support.solve_cutoff(constant, 0.2)
+    curve = Shape(mode="threshold", floor=0.5, cutoff=cutoff)
+    alpha = curve.alpha(constant)
+    assert len(set(alpha.tolist())) == 1
+    assert np.array_equal(alpha, curve.alpha(shuffled(constant, 0)))
+
+
+def test_a_calibrated_cutoff_flags_the_fraction_it_was_solved_on():
+    rng = np.random.default_rng(8)
+    test_values = rng.normal(0.35, 0.06, 750)
+    cutoff = nn_support.solve_cutoff(test_values, 0.2)
+    curve = Shape(mode="threshold", floor=0.0, cutoff=cutoff)
+    flagged = curve.alpha(test_values) <= 1e-9
+    assert flagged.mean() == pytest.approx(0.2, abs=0.01)
+    # A different population at the same cutoff need not come out at 20%: that is the transfer question.
+    other = rng.normal(0.30, 0.06, 1200)
+    assert (other < cutoff).mean() > 0.2
+
+
+def test_the_fit_searches_the_floor_but_never_the_cutoff():
+    rng = np.random.default_rng(9)
+    values = rng.uniform(0.0, 1.0, 400)
+    actual = rng.normal(5.0, 1.0, 400)
+    predictions = np.where(values > 0.3, actual, 5.0 + rng.normal(0.0, 4.0, 400))
+    curve, before, after = fit_shape(values, predictions, actual, mode="threshold", cutoff=0.3)
+    assert curve.cutoff == pytest.approx(0.3), "the cutoff is given, not fitted"
+    assert after < before
+    assert curve.floor < 1.0
+
+
+def test_cutoff_from_args_prefers_the_fraction_over_the_rule():
+    class Args:
+        nn_support_flag_fraction = None
+        nn_support_k = 5
+
+    args = Args()
+    population = np.linspace(0.0, 1.0, 101)
+    assert nn_support.cutoff_from_args(args, population) == pytest.approx(5.0)
+    args.nn_support_flag_fraction = 0.2
+    assert nn_support.cutoff_from_args(args, population) == pytest.approx(0.2, abs=0.01)
+
+
+# --- the random-selection control -------------------------------------------------------------------
+
+
+def test_the_random_control_holds_the_amount_of_shrinkage_and_moves_who_gets_it():
+    """Permuting alpha keeps the multiset of adjustments exactly, so only the targeting changes."""
+    y = np.array([1.0, 2.0, 3.0, 4.0])
+    folds = np.array([0, 0, 1, 1])
+    predictions = {0: np.array([9.0, 9.0]), 1: np.array([9.0, 9.0])}
+    applied = {0: (np.array([0.0, 1.0]), 0.0), 1: (np.array([0.0, 1.0]), 0.0)}
+    real = sum(
+        np.abs(y[folds == f] - nn_support.shrink(predictions[f], applied[f][1], applied[f][0])).sum()
+        for f in (0, 1)
+    )
+    deviation = float(np.abs(y - y.mean()).sum())
+    assert nn_support.objective("st-rae", y, np.concatenate([
+        nn_support.shrink(predictions[f], applied[f][1], applied[f][0]) for f in (0, 1)
+    ])) == pytest.approx(real / deviation)
+    control = nn_support._randomised(predictions, y, folds, applied, "st-rae", seed=3)
+    assert np.isfinite(control)
+
+
+def test_random_and_shuffled_controls_agree_for_a_thresholded_flag():
+    """With a step curve the two controls are the same experiment, and should land in the same place."""
+    rng = np.random.default_rng(10)
+    n, n_folds = 800, 4
+    y = rng.normal(5.0, 1.0, n)
+    fold_ids = np.arange(n) % n_folds
+    predictions = y + rng.normal(0.0, 0.6, n)
+    values = rng.uniform(0.0, 1.0, n)  # pure noise: nothing to find
+    out = {"val": predictions[:10], "blind": None,
+           "holdout": {k: predictions[fold_ids == k] for k in range(n_folds)}}
+    stats = shrink_predictions(
+        out, y, fold_ids, values, values[:10], None, mode="threshold",
+        cutoff=nn_support.solve_cutoff(values, 0.2),
+    )[2]
+    assert stats["flagged_fraction"] == pytest.approx(0.2, abs=0.03)
+    assert stats["oof_after"] == pytest.approx(stats["oof_after_random"], rel=0.05)
+    assert stats["oof_after"] == pytest.approx(stats["oof_after_shuffled"], rel=0.05)
+
+
+def test_the_random_control_loses_when_the_flag_is_real():
+    rng = np.random.default_rng(11)
+    n, n_folds = 800, 4
+    y = rng.normal(5.0, 1.0, n)
+    fold_ids = np.arange(n) % n_folds
+    values = rng.uniform(0.0, 1.0, n)
+    # The worst-supported fifth is pure noise; everything else is predicted well.
+    predictions = np.where(values > 0.2, y, 5.0 + rng.normal(0.0, 5.0, n))
+    out = {"val": predictions[:10], "blind": None,
+           "holdout": {k: predictions[fold_ids == k] for k in range(n_folds)}}
+    stats = shrink_predictions(
+        out, y, fold_ids, values, values[:10], None, mode="threshold",
+        cutoff=nn_support.solve_cutoff(values, 0.2),
+    )[2]
+    assert stats["oof_after"] < stats["oof_after_random"] * 0.9
+    assert stats["oof_after"] < stats["oof_after_shuffled"] * 0.9
 
 
 def test_a_degenerate_ramp_is_a_step_not_a_crash():
@@ -539,7 +671,7 @@ def test_report_rows_count_the_flagged_and_the_rule_separately():
     counts = np.array([0.0, 0.0, 6.0, 9.0])
     rows = report_rows(
         {("T", "train"): (values, counts)},
-        {"T": Shape(mode="ramp", floor=0.0, lo=0.2, hi=0.8, count=5)},
+        {"T": Shape(mode="ramp", floor=0.0, lo=0.2, hi=0.8)},
     )
     assert len(rows) == 1
     row = rows[0]

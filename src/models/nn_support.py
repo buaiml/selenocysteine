@@ -27,16 +27,36 @@ something computable for a molecule you are about to predict. Its label-free sur
 between the model's prediction and the read-across, carries almost none of it for a model that
 already averages locally. The README has the full table.
 
+A quantile-calibrated flag (`--nn-support-flag-fraction`, which shrinks only the least-supported X%
+rather than everything below a fixed similarity) confirms this rather than rescuing it: over three
+seeds and four isoforms, flagging the worst-supported fifth beats flagging a *random* fifth by
++0.004 ST-RAE with an sd of 0.006, and loses outright on two cells of twelve.
+
+The one statistic that does survive its controls is `gap`, the distance between the model's own
+prediction and the similarity-weighted mean of its neighbours' labels (+0.012, 8 wins and 0 losses
+in 12). That is estimator disagreement, not applicability domain, its rank correlation with error is
+still near zero, and the gain sits entirely on the isoforms the model predicts worst. It is a lead,
+not a result; the README has the numbers and the caveats.
+
 Everything here is therefore built so the *fit* can conclude "do nothing": the curve is chosen on
 out-of-fold predictions against the real metric, the identity map is in the search space, and a run
-is scored unshrunk beside shrunk. The honest use of this module on this dataset is to measure, with
-`--nn-support-shuffle` as the control, and to leave the flag off.
+is scored unshrunk beside shrunk. Two controls run on every call — support permuted across molecules
+(`oof_after_shuffled`) and the fitted alpha values permuted (`oof_after_random`, which for a
+thresholded flag is "shrink a random X% by the same amount"). The honest use of this module on this
+dataset is to measure against both, and to leave the flag off.
 
 Why continuous, and not the "5 neighbours above Tanimoto 0.9" rule it started as: on this dataset
 that rule flags 100% of every split (there are zero train pairs at 0.9 for CYP1A2 and CYP2C9, and
 only 3-4 for CYP2D6 and CYP3A4), so it degenerates into one global shrink applied to everything,
 which is a worse-parameterised affine recalibration. `mode="threshold"` keeps it available for
 comparison, but `ramp` is the default.
+
+A threshold can still be made to discriminate, by calibrating it as a *quantile* of the support
+distribution rather than fixing it at a similarity: `solve_cutoff(values, 0.2)` returns the cutoff
+that flags the least-supported fifth, whatever units the statistic is in. On this dataset that comes
+out at Tanimoto 0.27-0.31, not 0.9. It does not work on the `count` statistic, whose value is the
+same constant for every molecule here, and so has no quantile to cut at — the cleanest statement of
+why the original rule was degenerate rather than merely badly placed.
 
 How it relates to its neighbours in this folder:
 
@@ -684,7 +704,13 @@ class Shape:
 
     `floor` is how much of the prediction survives at no support at all (0 means fall all the way back
     on the prior, 1 means never shrink). `lo`/`hi` are the ramp's ends, `mid`/`width` the logistic's
-    centre and scale, and `count` the threshold mode's required neighbour count.
+    centre and scale, and `cutoff` the support value the threshold mode steps at: a molecule scoring
+    below it is shrunk to `floor`, everything else is left alone.
+
+    `cutoff` is a value of whatever statistic is in use, not a similarity. With `count` it is a
+    neighbour count (the original "5 neighbours above Tanimoto 0.9" rule is `cutoff=5` on that
+    statistic); with `topk_mean` or `spread` it is a value of that statistic, which is what
+    `solve_cutoff` fills in from a target flagged fraction.
     """
 
     mode: ShrinkageMode = "ramp"
@@ -693,13 +719,13 @@ class Shape:
     hi: float = 1.0
     mid: float = 0.5
     width: float = 0.1
-    count: int = DEFAULT_K
+    cutoff: float = float(DEFAULT_K)
 
     def alpha(self, values: np.ndarray) -> np.ndarray:
         """The retained fraction for each support value, in [floor, 1]."""
         values = np.asarray(values, dtype=float)
         if self.mode == "threshold":
-            return np.where(values >= self.count, 1.0, self.floor)
+            return np.where(values >= self.cutoff, 1.0, self.floor)
         if self.mode == "logistic":
             width = max(self.width, 1e-9)
             rising = 1.0 / (1.0 + np.exp(-(values - self.mid) / width))
@@ -714,7 +740,7 @@ class Shape:
     def describe(self) -> str:
         """A one-line rendering of the fitted curve for the run log."""
         if self.mode == "threshold":
-            return f"threshold(count>={self.count}, floor={self.floor:.2f})"
+            return f"threshold(support>={self.cutoff:.4g}, floor={self.floor:.2f})"
         if self.mode == "logistic":
             return f"logistic(mid={self.mid:.3f}, width={self.width:.3f}, floor={self.floor:.2f})"
         return f"ramp(lo={self.lo:.3f}, hi={self.hi:.3f}, floor={self.floor:.2f})"
@@ -739,11 +765,34 @@ def objective(name: str, actual: np.ndarray, predicted: np.ndarray) -> float:
     return error / deviation if deviation > 0.0 else float("nan")
 
 
-def _grid(mode: ShrinkageMode, values: np.ndarray, count: int) -> list[Shape]:
+def solve_cutoff(values: np.ndarray, fraction: float) -> float:
+    """The support value below which `fraction` of `values` sits: the threshold, calibrated by quantile.
+
+    A fixed similarity threshold is a statement about chemistry, and on a set with no near-duplicates
+    it is a statement that comes out the same for every molecule — "5 neighbours above Tanimoto 0.9"
+    flags 100% of this dataset, which is a constant, not a flag. Asking instead for "the least
+    supported 20%" always produces a flag that discriminates, whatever the support distribution turns
+    out to look like, which is the precondition for the flag carrying any information at all.
+
+    What it does not do is make the flag *informative*; it only makes it non-degenerate. Whether the
+    worst-supported fifth is a better fifth to shrink than a random fifth is a separate question, and
+    the `oof_after_random` control in `shrink_predictions` is what answers it.
+    """
+    values = np.asarray(values, dtype=float)
+    if not len(values):
+        return float("-inf")
+    if not 0.0 < fraction < 1.0:
+        raise ValueError(f"the flagged fraction must be strictly between 0 and 1, got {fraction}")
+    return float(np.quantile(values, fraction))
+
+
+def _grid(mode: ShrinkageMode, values: np.ndarray, cutoff: float) -> list[Shape]:
     """The shapes a fit searches over, with the support distribution setting the scale of the knobs."""
     floors = [round(0.1 * step, 2) for step in range(11)]
     if mode == "threshold":
-        return [Shape(mode=mode, floor=f, count=count) for f in floors]
+        # The cutoff is given, not searched: either the rule's neighbour count or a solved quantile.
+        # Only how hard a flagged molecule is shrunk is fitted.
+        return [Shape(mode=mode, floor=f, cutoff=cutoff) for f in floors]
     if mode == "logistic":
         mids = np.quantile(values, [0.05, 0.1, 0.25, 0.5, 0.75, 0.9]) if len(values) else np.zeros(6)
         spread = float(np.std(values)) if len(values) else 1.0
@@ -767,7 +816,7 @@ def fit_shape(
     *,
     mode: ShrinkageMode = "ramp",
     metric: str = "st-rae",
-    count: int = DEFAULT_K,
+    cutoff: float = float(DEFAULT_K),
 ) -> tuple[Shape, float, float]:
     """The shrinkage curve minimising `metric` on held-out predictions.
 
@@ -781,12 +830,35 @@ def fit_shape(
     """
     baseline = objective(metric, actual, predictions)
     prior = float(np.mean(actual)) if len(actual) else 0.0
-    best, best_score = Shape(mode=mode, floor=1.0, count=count), baseline
-    for shape in _grid(mode, values, count):
+    best, best_score = Shape(mode=mode, floor=1.0, cutoff=cutoff), baseline
+    for shape in _grid(mode, values, cutoff):
         score = objective(metric, actual, shrink(predictions, prior, shape.alpha(values)))
         if np.isfinite(score) and score < best_score:
             best, best_score = shape, score
     return best, baseline, best_score
+
+
+def _randomised(
+    predictions: dict[int, np.ndarray],
+    y: np.ndarray,
+    folds: np.ndarray,
+    applied: dict[int, tuple[np.ndarray, float]],
+    metric: str,
+    seed: int = 0,
+) -> float:
+    """Score the fitted shrinkage with its alpha values permuted across molecules, fold by fold.
+
+    `applied` holds, per fold, the alpha each molecule actually received and the prior it was shrunk
+    toward. Permuting alpha within the fold keeps the multiset of adjustments exactly as fitted — the
+    same number of molecules shrunk, each by the same amount — and changes only which molecule gets
+    which. The gap between this and the real score is the whole of what the support statistic bought.
+    """
+    rng = np.random.default_rng(seed)
+    scored = np.empty(len(y))
+    for fold, prediction in predictions.items():
+        fold_alpha, fold_prior = applied[fold]
+        scored[folds == fold] = shrink(prediction, fold_prior, rng.permutation(fold_alpha))
+    return objective(metric, y, scored)
 
 
 def shrink_predictions(
@@ -799,7 +871,7 @@ def shrink_predictions(
     *,
     mode: ShrinkageMode = "ramp",
     metric: str = "st-rae",
-    count: int = DEFAULT_K,
+    cutoff: float = float(DEFAULT_K),
     shape: Shape | None = None,
     attenuation: dict[str, np.ndarray] | None = None,
 ) -> tuple[dict, Shape, dict[str, float]]:
@@ -830,7 +902,7 @@ def shrink_predictions(
         for fold, prediction in out["holdout"].items():
             rest = folds != fold
             curve, _, _ = fit_shape(
-                values[rest], pooled[rest], y[rest], mode=mode, metric=metric, count=count,
+                values[rest], pooled[rest], y[rest], mode=mode, metric=metric, cutoff=cutoff,
             )
             fold_mean = float(np.mean(y[rest])) if rest.any() else float(np.mean(y))
             scored[folds == fold] = shrink(
@@ -844,22 +916,25 @@ def shrink_predictions(
     prior = float(np.mean(y)) if len(y) else 0.0
     if shape is None:
         fitted, before, after = fit_shape(
-            oof_support, pooled, y, mode=mode, metric=metric, count=count,
+            oof_support, pooled, y, mode=mode, metric=metric, cutoff=cutoff,
         )
     else:
         fitted = shape
         before = objective(metric, y, pooled)
         after = objective(metric, y, shrink(pooled, prior, alpha(shape, oof_support, "oof")))
     holdout = {}
+    applied: dict[int, tuple[np.ndarray, float]] = {}  # fold -> (alpha actually applied, that fold's prior)
     for k, pred in out["holdout"].items():
         rest = folds != k
         fold_shape = shape
         if fold_shape is None:
             fold_shape, _, _ = fit_shape(
-                oof_support[rest], pooled[rest], y[rest], mode=mode, metric=metric, count=count,
+                oof_support[rest], pooled[rest], y[rest], mode=mode, metric=metric, cutoff=cutoff,
             )
         fold_prior = float(np.mean(y[rest])) if rest.any() else prior
-        holdout[k] = shrink(pred, fold_prior, alpha(fold_shape, oof_support[folds == k], "oof", folds == k))
+        fold_alpha = alpha(fold_shape, oof_support[folds == k], "oof", folds == k)
+        applied[k] = (fold_alpha, fold_prior)
+        holdout[k] = shrink(pred, fold_prior, fold_alpha)
     shrunk = {
         "val": shrink(out["val"], prior, alpha(fitted, val_support, "val")),
         "blind": (
@@ -887,7 +962,18 @@ def shrink_predictions(
         # chooses and destroys the pairing, so whatever the control also scores was never about the
         # chemistry. Only `oof_after` beating `oof_after_shuffled` is evidence for this flag.
         "oof_after_shuffled": held_out(shuffled(oof_support, 0)),
+        # The sharper control, and the one that matters once a flag actually discriminates. It takes
+        # the alpha each fold's own fitted curve assigned and permutes *that* across the fold's
+        # molecules. The number of molecules shrunk and the amount each is shrunk by are held exactly
+        # as fitted; only which molecules receive it is randomised. Where the mode is `threshold`
+        # this is precisely "shrink a randomly chosen X% by the same amount". If `oof_after` does not
+        # beat this, the support statistic is not picking better molecules than a coin would.
+        "oof_after_random": _randomised(out["holdout"], y, folds, applied, metric),
         "mean_alpha": float(np.mean(alpha(fitted, oof_support, "oof"))) if len(oof_support) else 1.0,
+        "flagged_fraction": (
+            float(np.mean(alpha(fitted, oof_support, "oof") <= fitted.floor + 1e-9))
+            if len(oof_support) else 0.0
+        ),
     }
     return shrunk, fitted, report
 
@@ -940,7 +1026,7 @@ def shuffled(values: np.ndarray, seed: int) -> np.ndarray:
 
 #: Columns of the per-split support report, written by `--nn-support-report`.
 REPORT_COLUMNS = (
-    "target", "split", "n", "flagged", "flagged_pct", "unsupported_rule", "unsupported_rule_pct",
+    "target", "split", "n", "cutoff", "flagged", "flagged_pct", "unsupported_rule", "unsupported_rule_pct",
     "min", "q05", "q25", "median", "q75", "max", "mean",
 )
 
@@ -948,23 +1034,28 @@ REPORT_COLUMNS = (
 def report_rows(
     blocks: dict[tuple[str, str], tuple[np.ndarray, np.ndarray]],
     shapes: dict[str, Shape],
+    rule_count: int = DEFAULT_K,
 ) -> list[dict[str, object]]:
     """One row per (target, split) of support statistics, flag counts and the raw-rule count.
 
     `blocks` maps (target, split) to (support statistic, neighbour count at the rule's threshold);
     `shapes` gives each target's fitted curve, which decides what counts as flagged: a molecule whose
-    alpha sits at the floor, i.e. one the curve shrinks as hard as it shrinks anything. The rule count
-    is always reported beside it, because "fewer than k neighbours above the threshold" is the
-    question that was asked even where the fitted curve answers a different one.
+    alpha sits at the floor, i.e. one the curve shrinks as hard as it shrinks anything. `rule_count`
+    is the literal "fewer than k neighbours above the threshold" rule, reported beside it in every
+    mode, because that is the question that was asked even where the fitted curve answers another.
+
+    `cutoff` is the curve's own step in threshold mode (so a quantile-calibrated run shows what the
+    flagged fraction came out to in units of the statistic) and blank otherwise.
     """
     rows: list[dict[str, object]] = []
     for (target, split), (values, counts) in blocks.items():
         curve = shapes.get(target, Shape())
         alpha = curve.alpha(values)
         flagged = int((alpha <= curve.floor + 1e-9).sum())
-        rule = int((counts < curve.count).sum())
+        rule = int((counts < rule_count).sum())
         rows.append({
             "target": target, "split": split, "n": len(values),
+            "cutoff": curve.cutoff if curve.mode == "threshold" else "",
             "flagged": flagged, "flagged_pct": 100.0 * flagged / max(len(values), 1),
             "unsupported_rule": rule, "unsupported_rule_pct": 100.0 * rule / max(len(values), 1),
             **distribution(values),
@@ -1027,9 +1118,10 @@ def add_arguments(parser) -> None:
         default="ramp",
         choices=list(MODES),
         help="Shape of alpha(support): 'ramp' (default) rises linearly from a floor at --nn-shrinkage-range's "
-        "low end to 1 at its high end; 'logistic' is the same rise as a smooth sigmoid; 'threshold' is the "
-        "binary rule (a molecule with fewer than --nn-support-k neighbours above --nn-support-threshold is "
-        "shrunk to the floor, everything else is untouched), kept for comparison",
+        "low end to 1 at its high end; 'logistic' is the same rise as a smooth sigmoid; 'threshold' steps at a "
+        "single cutoff, shrinking everything below it to the floor and leaving the rest untouched. The "
+        "threshold's cutoff is either the literal rule (--nn-support-k neighbours above --nn-support-threshold, "
+        "degenerate on this dataset) or a quantile solved from --nn-support-flag-fraction",
     )
     parser.add_argument(
         "--nn-support-k",
@@ -1041,7 +1133,26 @@ def add_arguments(parser) -> None:
         "--nn-support-threshold",
         type=float,
         default=DEFAULT_THRESHOLD,
-        help=f"Similarity a neighbour must clear to be counted by the threshold mode (default: {DEFAULT_THRESHOLD})",
+        help=f"Similarity a neighbour must clear to be counted by the 'count' statistic (default: {DEFAULT_THRESHOLD})",
+    )
+    parser.add_argument(
+        "--nn-support-flag-fraction",
+        type=float,
+        default=None,
+        metavar="FRACTION",
+        help="Calibrate the threshold mode's cutoff as a quantile instead of an absolute value: 0.2 flags the "
+        "least-supported 20%% and shrinks only those. A fixed similarity cutoff is degenerate on a set with no "
+        "near-duplicates (5 neighbours above Tanimoto 0.9 flags 100%% of this one), so this is what makes the "
+        "flag discriminate at all. Requires --nn-support-mode threshold",
+    )
+    parser.add_argument(
+        "--nn-support-flag-population",
+        default="test",
+        choices=["test", "pooled"],
+        help="Which molecules the flagged fraction is a fraction *of*: 'test' (default) takes the quantile over "
+        "the blind set alone, which is what the flag is applied to at prediction time but makes the cutoff depend "
+        "on the blind molecules; 'pooled' takes it over the training, validation and blind molecules together, "
+        "which keeps the blind set out of the calibration. 'test' needs --predict-blind",
     )
     parser.add_argument(
         "--nn-similarity",
@@ -1116,20 +1227,33 @@ def add_arguments(parser) -> None:
     )
 
 
-def shape_from_args(args, values: np.ndarray) -> Shape | None:
+def cutoff_from_args(args, population: np.ndarray) -> float:
+    """The threshold mode's step, either solved from the flagged fraction or the rule's neighbour count.
+
+    `population` is the support distribution the quantile is taken over; the caller decides which
+    molecules that is (`--nn-support-flag-population`). Without `--nn-support-flag-fraction` the step
+    stays the literal rule — `--nn-support-k` neighbours above `--nn-support-threshold` — which is
+    only meaningful with the `count` statistic.
+    """
+    if args.nn_support_flag_fraction is None:
+        return float(args.nn_support_k)
+    return solve_cutoff(population, args.nn_support_flag_fraction)
+
+
+def shape_from_args(args, cutoff: float) -> Shape | None:
     """The fixed curve the flags pin down, or None when any knob is left to the out-of-fold fit.
 
-    `values` is only consulted to default the unpinned end of a half-specified range, which cannot
-    happen today (`--nn-shrinkage-range` takes both ends) but keeps the signature honest if it ever does.
+    The cutoff is never fitted — it is either the rule's neighbour count or a solved quantile — so it
+    is passed in and carried onto whatever shape comes back. Only `floor` and, for the continuous
+    modes, the knee positions can be left to the fit.
     """
-    del values
     if args.nn_support_mode == "threshold":
         if args.nn_shrinkage_floor is None:
             return None
-        return Shape(mode="threshold", floor=args.nn_shrinkage_floor, count=args.nn_support_k)
+        return Shape(mode="threshold", floor=args.nn_shrinkage_floor, cutoff=cutoff)
     if args.nn_shrinkage_floor is None or args.nn_shrinkage_range is None:
         return None
     lo, hi = args.nn_shrinkage_range
     if args.nn_support_mode == "logistic":
-        return Shape(mode="logistic", floor=args.nn_shrinkage_floor, mid=lo, width=hi, count=args.nn_support_k)
-    return Shape(mode="ramp", floor=args.nn_shrinkage_floor, lo=lo, hi=hi, count=args.nn_support_k)
+        return Shape(mode="logistic", floor=args.nn_shrinkage_floor, mid=lo, width=hi, cutoff=cutoff)
+    return Shape(mode="ramp", floor=args.nn_shrinkage_floor, lo=lo, hi=hi, cutoff=cutoff)

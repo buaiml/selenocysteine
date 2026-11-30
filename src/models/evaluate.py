@@ -231,7 +231,8 @@ def _recentred(out: dict, mean: float, std: float, y_len: int, folds: np.ndarray
 #: One row per shrunk prediction set, written by --nn-support-out.
 _NN_COLUMNS = [
     "target", "model", "input", "split", "seed", "statistic", "mode", "shape", "prior",
-    "n_oof", "mean_alpha", "oof_before", "oof_after", "oof_after_shuffled",
+    "n_oof", "mean_alpha", "flagged_fraction", "oof_before", "oof_after", "oof_after_shuffled",
+    "oof_after_random",
 ]
 
 
@@ -953,40 +954,46 @@ def _print_nn(log: list[dict[str, object]], report: list[dict[str, object]], obj
     solidly negative means more support goes with less error, near zero means the statistic does not
     know which molecules the model gets wrong, and positive means it points the wrong way.
 
-    `shuffled` is the same shrinkage with the support values permuted across molecules. Pulling a
-    noisy prediction toward the mean lowers absolute error on its own, so `shrunk` beating `raw` is
-    not evidence of anything; only `shrunk` beating `shuffled` is. Where the two are equal the gain is
-    a global shrink, which `--affine-recalibration` does in one parameter instead of several hundred.
+    `shuffled` is the same shrinkage with the support values permuted across molecules, and `random`
+    the same with the fitted alpha values permuted instead — the same molecules' worth of shrinkage,
+    by the same amounts, handed to a random selection. Pulling a noisy prediction toward the mean
+    lowers absolute error on its own, so `shrunk` beating `raw` is not evidence of anything; only
+    `shrunk` beating both controls is. Where it does not, the gain is a global shrink, which
+    `--affine-recalibration` does in one parameter instead of several hundred.
     """
     table = Table(
         box=box.SIMPLE_HEAD, header_style="bold cyan",
         title="Neighbour-support shrinkage", title_style="bold",
     )
     for column, justify in (("target", "left"), ("model", "left"), ("input", "left"), ("curve", "left"),
-                            ("rho(support, |err|)", "right"), ("mean alpha", "right"),
-                            (f"raw {objective}", "right"), ("shrunk", "right"), ("shuffled", "right")):
+                            ("rho(support, |err|)", "right"), ("flagged", "right"), ("mean alpha", "right"),
+                            (f"raw {objective}", "right"), ("shrunk", "right"), ("shuffled", "right"),
+                            ("random", "right")):
         table.add_column(column, justify=justify, overflow="fold")
     for row in log:
         rho = float(row["rho_support_error"])
         colour = "green" if rho < -0.2 else ("yellow" if rho < -0.05 else "red")
-        shrunk, control = float(row["oof_after"]), float(row["oof_after_shuffled"])
-        beat = "green" if shrunk < control * 0.99 else "red"
+        shrunk = float(row["oof_after"])
+        controls = (float(row["oof_after_shuffled"]), float(row["oof_after_random"]))
+        beat = "green" if shrunk < min(controls) * 0.99 else "red"
         table.add_row(
             escape(_label(str(row["target"]))), escape(str(row["model"])), escape(_short(str(row["input"]))),
-            escape(str(row["shape"])), f"[{colour}]{rho:+.3f}[/]", f"{row['mean_alpha']:.3f}",
-            f"{row['oof_before']:.4f}", f"[{beat}]{shrunk:.4f}[/]", f"{control:.4f}",
+            escape(str(row["shape"])), f"[{colour}]{rho:+.3f}[/]", f"{100 * float(row['flagged_fraction']):.1f}%",
+            f"{row['mean_alpha']:.3f}", f"{row['oof_before']:.4f}", f"[{beat}]{shrunk:.4f}[/]",
+            f"{controls[0]:.4f}", f"{controls[1]:.4f}",
         )
     console.print()
     _print(table)
 
     splits = Table(box=box.SIMPLE_HEAD, header_style="bold cyan", title="Support per split", title_style="bold")
-    for column, justify in (("target", "left"), ("split", "left"), ("n", "right"), ("flagged", "right"),
-                            ("unsupported rule", "right"), ("q05", "right"), ("median", "right"),
-                            ("q75", "right"), ("max", "right")):
+    for column, justify in (("target", "left"), ("split", "left"), ("n", "right"), ("cutoff", "right"),
+                            ("flagged", "right"), ("unsupported rule", "right"), ("q05", "right"),
+                            ("median", "right"), ("q75", "right"), ("max", "right")):
         splits.add_column(column, justify=justify, overflow="fold")
     for row in report:
         splits.add_row(
             escape(_label(str(row["target"]))), str(row["split"]), str(row["n"]),
+            f"{row['cutoff']:.4g}" if row["cutoff"] != "" else "-",
             f"{row['flagged']} ({row['flagged_pct']:.1f}%)",
             f"{row['unsupported_rule']} ({row['unsupported_rule_pct']:.1f}%)",
             f"{row['q05']:.3f}", f"{row['median']:.3f}", f"{row['q75']:.3f}", f"{row['max']:.3f}",
@@ -1374,6 +1381,21 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, run_dir: Pat
         )
     if args.nn_support_report is not None and not args.nn_uncertainty_scaling:
         parser.error("--nn-support-report requires --nn-uncertainty-scaling (there is no support measured otherwise)")
+    if args.nn_support_flag_fraction is not None:
+        if args.nn_support_mode != "threshold":
+            parser.error(
+                "--nn-support-flag-fraction calibrates the step the threshold mode takes, so it needs "
+                "--nn-support-mode threshold. The continuous modes fit their knees on out-of-fold predictions instead"
+            )
+        if not 0.0 < args.nn_support_flag_fraction < 1.0:
+            parser.error(
+                f"--nn-support-flag-fraction must be strictly between 0 and 1, got {args.nn_support_flag_fraction}"
+            )
+        if args.nn_support_flag_population == "test" and not args.predict_blind:
+            parser.error(
+                "--nn-support-flag-population test takes the cutoff's quantile over the blind molecules, so it "
+                "needs --predict-blind. Use --nn-support-flag-population pooled to calibrate without them"
+            )
     nn_space = None
     if args.nn_uncertainty_scaling:
         try:
@@ -1644,6 +1666,14 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, run_dir: Pat
                 oof_support = nn_support.shuffled(oof_support, args.seed)
                 val_support = nn_support.shuffled(val_support, args.seed + 1)
                 blind_support = None if blind_support is None else nn_support.shuffled(blind_support, args.seed + 2)
+            # The threshold mode's step, solved once per target from the population the flag is a
+            # fraction of. It does not depend on the fold, so each fold's curve still only fits how
+            # hard a flagged molecule is shrunk, on the other folds' rows.
+            population = oof_support if args.nn_support_flag_fraction is None else np.concatenate(
+                [blind_support] if args.nn_support_flag_population == "test" and blind_support is not None
+                else [oof_support, val_support] + ([] if blind_support is None else [blind_support])
+            )
+            cutoff = nn_support.cutoff_from_args(args, population)
             rho = nn_support.premise_check(oof_support, pooled, data["y_train"])
             attenuation = {
                 split: factor for split, factor in (
@@ -1653,8 +1683,8 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, run_dir: Pat
             _score_only(target, name, input_label, out, data)
             shrunk, curve, nn_stats = nn_support.shrink_predictions(
                 out, data["y_train"], data["fold_ids"], oof_support, val_support, blind_support,
-                mode=args.nn_support_mode, metric=args.nn_support_objective, count=args.nn_support_k,
-                shape=nn_support.shape_from_args(args, oof_support), attenuation=attenuation or None,
+                mode=args.nn_support_mode, metric=args.nn_support_objective, cutoff=cutoff,
+                shape=nn_support.shape_from_args(args, cutoff), attenuation=attenuation or None,
             )
             name = f"{name} [nn-shrunk]"
             out = shrunk
@@ -1662,8 +1692,8 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, run_dir: Pat
             nn_log.append(dict(zip(_NN_COLUMNS, (
                 target, name, input_label, args.split, args.seed, args.nn_support_statistic,
                 args.nn_support_mode, curve.describe(), nn_stats["prior"], len(data["y_train"]),
-                nn_stats["mean_alpha"], nn_stats["oof_before"], nn_stats["oof_after"],
-                nn_stats["oof_after_shuffled"],
+                nn_stats["mean_alpha"], nn_stats["flagged_fraction"], nn_stats["oof_before"],
+                nn_stats["oof_after"], nn_stats["oof_after_shuffled"], nn_stats["oof_after_random"],
             ))) | {"rho_support_error": rho})
             counts = {"k": args.nn_support_k, "statistic": "count", "threshold": args.nn_support_threshold}
             for split, values in (("train", oof_support), ("validation", val_support), ("test", blind_support)):
@@ -1896,7 +1926,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, run_dir: Pat
         print(f"Wrote {len(affine_log)} affine recalibration maps to {args.affine_out}", file=sys.stderr)
 
     if nn_log:
-        support_rows = nn_support.report_rows(nn_report, nn_shapes)
+        support_rows = nn_support.report_rows(nn_report, nn_shapes, args.nn_support_k)
         _print_nn(nn_log, support_rows, args.nn_support_objective)
         if args.nn_support_report is not None:
             try:
