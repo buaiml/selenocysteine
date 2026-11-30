@@ -9,7 +9,7 @@ feature matrix. A few inputs take options in brackets — `nn_features[space=rdk
 specs `chemprop[ALIAS]`, `unimol[/path/model_0.pth]` — and models take their hyperparameters the same way
 (`xgboost[max_depth=8]`); see [RUN.md](RUN.md#hyperparameters). Features are cached per representation in `<FEATURE_FOLDER>/{name}.npy`, keyed on the
 standardized SMILES, so each molecule is featurized once across every split and seed. To add one, subclass
-`Representation` in `src/representations/` and append it to `INPUT_REGISTRY` in `src/data_tools/inputs.py`.
+`Representation` in `src/selenocysteine/representations/` and append it to `INPUT_REGISTRY` in `src/selenocysteine/data_tools/inputs.py`.
 
 | `--input` | Class | Dim | What it is |
 |---|---|---:|---|

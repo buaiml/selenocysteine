@@ -100,7 +100,7 @@ Other flags: `--learning-rate` (swept like seeds), `--head-lr-mult`, `--batch-si
 (conformer generation). Each run writes `encoder.pt` (an `atom_jepa[...]` / `atom_jepa_bio[...]` input)
 and `head.pt` under `<config>/lr_<lr>_seed_<N>/`.
 
-Chemprop training options (`src/models/chemprop_ext.py` patches them into
+Chemprop training options (`src/selenocysteine/models/chemprop_ext.py` patches them into
 `chemprop train`; `se fm train` runs chemprop through it):
 
 | Flag | Effect |
@@ -134,4 +134,4 @@ chemprop as `--descriptors-path` (non-finite values become 0 with a warning; che
 scales them by default, `--no-descriptor-scaling` turns that off). To train on a ready table
 instead, `--data-path <table.csv> --target-columns <heads>`.
 On SCC, `scripts/fm.qsub` forwards its arguments to `se fm train`. To add a
-model, write a `Backend` in `src/models/training/` and register it in `BACKENDS`.
+model, write a `Backend` in `src/selenocysteine/models/training/` and register it in `BACKENDS`.

@@ -1,21 +1,24 @@
-"""The challenge's direct-inhibition train split: the scored labels."""
+"""The scored dataset: four targets, a blind split, no network."""
+
+from pathlib import Path
 
 from selenocysteine.data_tools.dataset_spec import DatasetSpec, Source
-from selenocysteine.data_tools.fetchers import csv_from
 
-URL = "hf://datasets/openadmet/cyp-challenge-train-test/cyp-challenge-TRAIN_inhibition.csv"
-FILE = "train.csv"
 SUFFIX = "_pIC50_direct_inhibition"
+FILE = "train.csv"
+
+
+def _unfetchable(_data_dir: Path) -> None:
+    raise RuntimeError("tests/fixture_defs is a fixture: write the rows the test needs instead of fetching")
+
 
 SPEC = DatasetSpec(
     name="train",
     group="challenge",
-    description="Direct-inhibition train split (pIC50 per isoform)",
+    description="Fixture scored dataset (pIC50 per isoform)",
     order=10,
     fetched=(FILE,),
-    fetch=csv_from(URL, FILE),
-    # The scored dataset: `datasets.challenge()` resolves to this, and every evaluator reads its targets,
-    # columns and blind set from here instead of holding its own copy.
+    fetch=_unfetchable,
     scored=True,
     targets=tuple(f"CYP{iso}{SUFFIX}" for iso in ("1A2", "2C9", "2D6", "3A4")),
     label_suffix=SUFFIX,

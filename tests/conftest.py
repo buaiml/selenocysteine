@@ -1,9 +1,21 @@
-"""Synthetic prediction tables built in memory for OOF and stacking tests."""
+"""The suite's fixture challenge, and synthetic prediction tables for the OOF and stacking tests.
 
-import polars as pl
-import pytest
+`dataset_defs` ships empty, so the challenge the tests assert on comes from `tests/fixture_defs`
+through `$DATASET_DEFS` -- the same hook a real challenge in its own repository would use. It is
+set before anything imports `datasets`, since `registry()` caches its first answer.
+"""
 
-from selenocysteine.data_tools.datasets import challenge
+import os
+import sys
+from pathlib import Path
+
+os.environ.setdefault("DATASET_DEFS", "fixture_defs")
+sys.path.insert(0, str(Path(__file__).parent))
+
+import polars as pl  # noqa: E402
+import pytest  # noqa: E402
+
+from selenocysteine.data_tools.datasets import challenge  # noqa: E402
 
 
 @pytest.fixture
