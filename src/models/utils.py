@@ -63,3 +63,88 @@ def zero_nonfinite_features(
     X = X.copy()
     X[bad] = 0.0
     return X
+
+
+def oof_baseline(
+    X: np.ndarray,
+    Y: np.ndarray,
+    folds: Optional[np.ndarray] = None,
+    *,
+    n_folds: int = 5,
+    seed: int = 0,
+    alpha: float = 1.0,
+) -> np.ndarray:
+    """Out-of-fold ridge predictions for every row of X, one column per column of Y.
+
+    Used as the reference a neighbour-residual feature is measured against: a neighbour's
+    *fitted* prediction would make the residual a function of its own label twice over, so
+    each row's prediction has to come from a model that never saw it. `folds` partitions
+    the rows -- pass the split the caller already has, so the inner partition inherits
+    whatever scaffold or cluster disjointness the outer one has; without it the rows are
+    cut into `n_folds` seeded random parts.
+
+    Rows whose target is missing still get a prediction (they are predicted, never fitted).
+    Columns with fewer than two usable folds, and rows with non-finite features, come back
+    NaN rather than quietly carrying a number nothing supports.
+    """
+    from sklearn.linear_model import Ridge
+
+    X = np.asarray(X, dtype=np.float64)
+    # Descriptor blocks mix units by orders of magnitude, which leaves an unscaled ridge
+    # ill-conditioned and its penalty meaningless; z-scoring is fit on the whole pool, which
+    # carries no labels and so leaks nothing across the inner split.
+    X = (X - X.mean(axis=0)) / np.maximum(X.std(axis=0), 1e-9)
+    Y = np.asarray(Y, dtype=np.float64)
+    if Y.ndim == 1:
+        Y = Y[:, None]
+    if folds is None:
+        folds = np.arange(len(X)) % max(n_folds, 2)
+        np.random.default_rng(seed).shuffle(folds)
+    folds = np.asarray(folds)
+
+    finite = np.isfinite(X).all(axis=1)
+    out = np.full(Y.shape, np.nan)
+    parts = np.unique(folds)
+    if len(parts) < 2:
+        return out
+    for part in parts:
+        held, rest = (folds == part) & finite, (folds != part) & finite
+        for column in range(Y.shape[1]):
+            fit = rest & np.isfinite(Y[:, column])
+            if fit.sum() < 2 or not held.any():
+                continue
+            model = Ridge(alpha=alpha)
+            model.fit(X[fit], Y[fit, column])
+            out[held, column] = model.predict(X[held])
+    return out
+
+
+def label_supervision(
+    pool,
+    targets: Sequence[str],
+    universe: Sequence[str],
+    input_names: Sequence[str],
+    cache_dir,
+    folds: Optional[np.ndarray] = None,
+):
+    """Build the Supervision a label-based input needs for one fold.
+
+    `pool` is the labelled candidate frame -- the training rows outside the fold being
+    held out -- and `universe` every molecule the run will query, so an all-pairs matrix
+    is cached once rather than once per fold. The baseline the neighbour residuals are
+    measured against comes from the *non*-label inputs of the same set, fitted out of
+    fold inside the pool; with no such inputs there is nothing to fit and the
+    representation falls back to the pool mean.
+    """
+    from data_tools.inputs import featurize, is_supervised_input
+    from representations.base import Supervision
+
+    plain = [n for n in input_names if not is_supervised_input(n)]
+    baseline = None
+    if plain:
+        features = zero_nonfinite_features(featurize(pool, plain, cache_dir), "nn_features baseline")
+        labels = np.column_stack([pool[t].to_numpy() for t in targets]).astype(np.float64)
+        baseline = oof_baseline(features, labels, folds)
+    return Supervision(
+        pool=pool, targets=tuple(targets), universe=tuple(universe), baseline=baseline,
+    )

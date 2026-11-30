@@ -508,6 +508,74 @@ names below; several names are hstacked into one feature matrix.
 | `cyp_heme_v2` | `HemeCoordinationMotifs` | 13 | SMARTS counts for nitrogens able to ligate the heme iron, plus a steric-accessibility split |
 | `cyp_isoform_v2` | `IsoformPreferenceDescriptors` | 10 | Physicochemical descriptors chosen for the four scored isoforms, each cited |
 | `cyp_tdi_v2` | `MechanismBasedAlerts` | 6 | Structural alerts for time-dependent inactivation |
+| `nn_features` | `NeighbourLabelFeatures` | 3 x scored targets | **Label-based**: similarity-weighted neighbour residual against a base model's out-of-fold prediction, its weighted dispersion, and a support count. Rebuilt per fold from the labels outside it, never cached per molecule, and never part of `--input all`. Options: `nn_features[space=rdkit,k=10,power=2,identity=block]`. Ported from Jackson Burns' entry, see Acknowledgements |
+
+`nn_features` is the one input that is not a function of structure alone. Its columns are
+built from the training labels, so they depend on which fold is being held out and are
+rebuilt for each one; it refuses to be computed without a candidate pool, and the
+SMILES-keyed feature cache never serves it. Hstack it onto a structural input
+(`--input rdkit nn_features`) and drop it again to ablate it.
+
+**It measured as worth nothing, and it is kept for the plumbing and the negative result
+rather than for the columns.**
+
+Every number below was measured on the **CYP direct-inhibition** training set (4,905
+molecules, `CYP1A2/2C9/2D6/3A4_pIC50_direct_inhibition`), with LightGBM on RDKit
+descriptors over 5 scaffold folds, scored with this repo's macro ST-RAE (lower better).
+Two caveats that apply to all of it:
+
+- ST-RAE here is the point-estimate relative absolute error. It is **not** the
+  interval-aware metric the challenge scores on: it ignores the `_conf_low`/`_conf_high`
+  columns entirely, so a wide-interval label counts exactly as much as a tight one.
+- Nothing here has been measured on any other assay. A PXR Induction swap of the dataset
+  specs exists on `feat/pxr-challenge`; if the project moves to it, every number below,
+  and the `space=rdkit` default that came out of it, has to be re-measured from scratch.
+
+| arm | 1A2 | 2C9 | 2D6 | 3A4 | macro | vs base |
+|---|---:|---:|---:|---:|---:|---:|
+| base (seed 0) | 0.8988 | 0.8343 | 0.9950 | 0.6506 | 0.8447 | — |
+| base (seed 1) | 0.9072 | 0.8390 | 1.0109 | 0.6547 | 0.8529 | +0.0082 |
+| base, 2 seeds averaged | 0.8952 | 0.8314 | 0.9941 | 0.6478 | **0.8421** | −0.0026 |
+| + nn_features[space=rdkit] | 0.9057 | 0.8388 | 1.0043 | 0.6636 | 0.8531 | +0.0084 |
+| + the same, pool labels shuffled | 0.9054 | 0.8269 | 0.9956 | 0.6556 | 0.8459 | +0.0012 |
+| + nn_features[space=morgan] | 0.8955 | 0.8259 | 0.9886 | 0.6476 | 0.8394 | −0.0053 |
+| + the same, pool labels shuffled | 0.9099 | 0.8360 | 0.9897 | 0.6536 | 0.8473 | +0.0026 |
+
+(Macro is over the four CYP isoforms; the per-column headings are their shorthands.)
+
+Nothing here clears the noise floor. The block built on *shuffled* pool labels scores as
+well as the real one, which is the cleanest statement that the columns carry no signal.
+Re-rolling the base model's seed costs nothing and does better than any nn arm. The
+seed-to-seed spread (+0.0082) is as large as the apparent harm from the rdkit block
+(+0.0084), so neither is a real effect. Restricting to the analogue-rich stratum (ECFP4
+nearest-neighbour >= 0.5, 1,247 rows) leaves every interval straddling zero.
+
+The shuffled-label control passing means the fold-aware plumbing is doing its job: if any
+fold's labels were reaching another fold's features, the real block would have beaten the
+permuted one. It does not.
+
+The diagnostic is `neighbour-transfer`, and it is the cheap thing to run first: for every
+labelled molecule it transfers the label of its nearest neighbour among the other folds and
+rank-correlates that with the truth, one similarity space at a time, with no model involved.
+A space that scores near zero there has no read-across to give `nn_features`.
+
+```
+neighbour-transfer
+neighbour-transfer --spaces rdkit morgan maccs chemeleon --nfolds 5 --cv-split scaffold
+```
+
+It reads the scored dataset and its targets from the dataset spec, and retrieves through the
+same code `nn_features` uses, so the table describes what that input would actually see. On
+the CYP direct-inhibition training set it put RDKit descriptor cosine at 0.258 mean rho and
+ECFP4/Tanimoto last at 0.081 (negative on one isoform), which is where the default space
+comes from.
+
+Read that ranking as a filter, not a ranking. In the ablation above the two spaces came out
+the other way round: ECFP4 had the worst transfer correlation and the least harmful block,
+RDKit the best correlation and the most harmful one. RDKit descriptors encode logP and
+size, which the base model already consumes, so neighbours that look close in that space
+tell it nothing it did not have. A space scoring near zero here can be ruled out; a space
+scoring well still has to be ablated.
 
 The xTB blocks embed up to 10 ETKDG/MMFF conformers per molecule and run three
 xTB single points each. Cost is seconds per molecule, so the first run is the
@@ -760,3 +828,11 @@ submission of the Lizard Wizard Gizzard team,
 [doctawho42/CYPChallenge](https://github.com/doctawho42/CYPChallenge) (MIT License,
 Copyright (c) 2026 the CYPChallenge contributors), at commit `bf018b8`. The SMARTS
 tables, pKa rule and column definitions are theirs; see `THIRD_PARTY_NOTICES.md`.
+
+`nn_features` (`src/representations/nn_features.py`) takes the idea of a nearest-neighbour
+label-transfer block from the open-code submission of Jackson Burns,
+[JacksonBurns/cyp-challenge](https://github.com/JacksonBurns/cyp-challenge), at commit
+`4e06e9b`. The dense-matmul Tanimoto build, the `argpartition` top-k, the per-isoform layout
+and the fold-restricted candidate pool are his. The emitted columns, the retrieval space, the
+sorting fix, the caching and the identity-based twin blanking are not; see
+`THIRD_PARTY_NOTICES.md`.

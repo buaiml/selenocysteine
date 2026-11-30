@@ -14,9 +14,9 @@ import numpy as np
 import polars as pl
 
 from data_tools.datasets import challenge
-from data_tools.inputs import INPUT_REGISTRY, featurize, is_known_input
+from data_tools.inputs import INPUT_REGISTRY, featurize, is_known_input, is_supervised_input
 from models.hyperparams import build_model, parse_model_spec
-from models.utils import drop_nan_rows
+from models.utils import drop_nan_rows, label_supervision
 from representations.chemprop_weights import parse_spec
 
 
@@ -543,8 +543,19 @@ def _generate_fold_predictions(
             if not observed.any():
                 raise ValueError(f"{name}/{target} has no observed labels")
 
-    train_features = featurize(train_df, input_names, cache_dir)
-    heldout_features = featurize(heldout_df, input_names, cache_dir)
+    # Label-based inputs get this fold's candidate pool: the training rows, which already exclude the
+    # whole held-out fold. The universe is both halves, so the similarity matrix is cached once for the
+    # run rather than once per fold. Passed only when one is asked for, so nothing else changes.
+    extra = {}
+    if any(is_supervised_input(name) for name in input_names):
+        extra["supervision"] = label_supervision(
+            train_df, targets,
+            train_df["SMILES"].to_list() + heldout_df["SMILES"].to_list(),
+            input_names, cache_dir,
+            folds=train_df["fold"].to_numpy() if "fold" in train_df.columns else None,
+        )
+    train_features = featurize(train_df, input_names, cache_dir, **extra)
+    heldout_features = featurize(heldout_df, input_names, cache_dir, **extra)
 
     for name, features, df in [
         ("training", train_features, train_df),
