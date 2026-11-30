@@ -67,58 +67,24 @@ challenge labels alone, `--datasets challenge pubchem` is both, and `--datasets 
 is the auxiliary data alone. Each head keeps its own scale and missing labels are masked in
 the loss.
 
-### What "the challenge data is still loaded" means
+### The challenge data, and what it is doing there
 
-The scored dataset's table is read on every run (`merge_stage` always merges it in), with its label
-columns, because those columns are load-bearing twice over before any training happens:
+It is always loaded, and listing it is what decides whether it trains:
 
-- **They decide the split.** `assign_splits` holds out only molecules carrying at least one scored label;
-  every auxiliary-only molecule is forced to `train`. Drop the scored columns and there is no pinned
-  `val` to hold out, and no way to reproduce the split every recorded result is reported against.
-- **They are the grade.** The val split is scored against them at the end of the run.
+- **`--datasets challenge ...`** — the challenge labels train.
+- **auxiliary only** — no challenge head is built, so no challenge label ever reaches the model. Each
+  scored target is instead graded by the same-target auxiliary head (`scoring CYP1A2-Direct with
+  CYP1A2-PubChem`), which is a ranking signal on another assay's scale, not a comparable score.
 
-The merge itself is a union, not a filter: in-house sources join on `Molecule_Name` and external ones on
-the InChIKey connectivity block, both with a full join, so an auxiliary molecule the challenge has never
-seen keeps its row (and is forced to `train`). Rows whose skeleton is in the blind set are dropped
-outright. Loading is not training.
+It is loaded either way for the split and the grade. The rule is one line:
 
-**A molecule measured in both places is one row, and that is what keeps the split honest.** The join is on
-identity, not on spelling, so an auxiliary measurement of a challenge molecule lands in that molecule's
-row rather than beside it. Three things follow:
+> A molecule with a challenge label can be held out. A molecule without one always trains.
 
-- It carries a scored label, so it is eligible for `val` like any other challenge molecule.
-- If it lands in `val`, **neither** of its labels trains: training rows are `split == "train"` only, so its
-  auxiliary label sits out too. The auxiliary data cannot smuggle a validation molecule into training
-  under another assay's name.
-- If it lands in `train`, both labels train, each through its own head.
+So auxiliary-only molecules train, challenge molecules are split (scaffold by default, ~80/10/10), and
+a molecule in both is one row that follows the challenge side. Held out means held out: a val molecule's
+auxiliary label does not train either. Molecules in the blind set are dropped.
 
-Every merge prints the overlap it found, so the size of that intersection is never a guess:
-
-```text
-in-house (4905) n pubchem_aid1851 (17143) = 331 shared  [6.75% of in-house, 1.93% of pubchem_aid1851]
-``` Which labels enter the loss is decided separately, by whether
-`challenge` is in the config:
-
-| `--datasets` | Heads built and trained | Where the gradient comes from | How the scored targets are graded |
-|---|---|---|---|
-| `challenge ...` | the scored heads, plus any auxiliary ones listed | challenge labels and auxiliary labels | each scored head scores itself |
-| auxiliary only (`pubchem:CYP1A2`) | auxiliary heads only — **no scored head exists**, not even a final layer | auxiliary labels only | each scored head is scored by the same-target auxiliary head, printed as `scoring CYP1A2-Direct with CYP1A2-PubChem` |
-
-So with no `challenge` in the config, no challenge label is ever differentiated through: there is no
-output unit for it to attach to. `--target-columns` naming a scored head in that case is an error
-(`--target-columns lists challenge heads but the config does not include challenge`), and a config that
-selects nothing at all is refused rather than silently trained on the challenge.
-
-The challenge labels are still *read* after training, on the pinned val split, to score the run — the
-usual use of a validation label. Two consequences worth stating plainly:
-
-- Grading a scored target by an auxiliary head compares predictions made on one assay's scale against
-  another assay's labels, so that RMSE carries a cross-assay calibration offset and is a ranking signal,
-  not a number comparable with a run that trained the scored head.
-- A challenge *molecule* can still appear in the training rows of an auxiliary-only run, when that same
-  molecule also carries an auxiliary label: training rows are the pinned-train molecules with at least one
-  **selected** label. Its challenge label is not what the model sees; the other assay's measurement of it
-  is. Nothing from the pinned val split trains in either case. With several runs, outputs go to
+With several runs, outputs go to
 `<output-dir>/<config>/seed<N>` (default `results/chemprop/`, `results/chemprop/chemeleon/`, `results/unimol/`, `results/atom_jepa/` or `results/atom_jepa_bio/`). Shared flags:
 `--target-columns`, `--split-strategy`, `--split-seed`, `--epochs`, `--seed`,
 `--output-dir`.
