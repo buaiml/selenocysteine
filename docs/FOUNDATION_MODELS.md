@@ -80,7 +80,23 @@ columns, because those columns are load-bearing twice over before any training h
 The merge itself is a union, not a filter: in-house sources join on `Molecule_Name` and external ones on
 the InChIKey connectivity block, both with a full join, so an auxiliary molecule the challenge has never
 seen keeps its row (and is forced to `train`). Rows whose skeleton is in the blind set are dropped
-outright. Loading is not training. Which labels enter the loss is decided separately, by whether
+outright. Loading is not training.
+
+**A molecule measured in both places is one row, and that is what keeps the split honest.** The join is on
+identity, not on spelling, so an auxiliary measurement of a challenge molecule lands in that molecule's
+row rather than beside it. Three things follow:
+
+- It carries a scored label, so it is eligible for `val` like any other challenge molecule.
+- If it lands in `val`, **neither** of its labels trains: training rows are `split == "train"` only, so its
+  auxiliary label sits out too. The auxiliary data cannot smuggle a validation molecule into training
+  under another assay's name.
+- If it lands in `train`, both labels train, each through its own head.
+
+Every merge prints the overlap it found, so the size of that intersection is never a guess:
+
+```text
+in-house (4905) n pubchem_aid1851 (17143) = 331 shared  [6.75% of in-house, 1.93% of pubchem_aid1851]
+``` Which labels enter the loss is decided separately, by whether
 `challenge` is in the config:
 
 | `--datasets` | Heads built and trained | Where the gradient comes from | How the scored targets are graded |
