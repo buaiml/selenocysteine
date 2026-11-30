@@ -233,6 +233,22 @@ side shrinks the image for reasons unrelated to chemistry.
 
 No. This section is the measurement behind `--nn-uncertainty-scaling`, and it is a null result.
 
+**Every number in this section was measured on the CYP inhibition challenge** — the dataset this
+repository currently scores — with ECFP4 Tanimoto unless another space is named. None of it has been
+measured on any other challenge; if `CHALLENGE_DATASET` points somewhere else, treat the behaviour
+there as unknown and re-run the measurement rather than inheriting these conclusions. The machinery
+is dataset-agnostic (targets come from the scored spec, interval columns are discovered by
+convention); the conclusions are not.
+
+A second caveat applies to every score below: they are **ST-RAE as this repository computes it**,
+which is the plain relative absolute error against the validation mean. That is *not* the
+interval-aware metric the challenge is scored on — `_compute_metrics` ignores the `_conf_low` and
+`_conf_high` columns the scored dataset publishes beside every label. A correction that is
+indistinguishable from noise under ST-RAE could in principle behave differently under a metric that
+forgives errors inside the confidence interval, since shrinkage moves predictions toward the middle
+of the label distribution where intervals tend to be wider. Nothing here has been checked against
+that metric, because nothing in the repository implements it yet.
+
 The idea the flag implements is standard: a molecule far from everything in the training set is one
 the model is likely to be confidently wrong about, so predictions for poorly supported molecules
 should be pulled toward the per-target training mean. The premise that makes it work is that support
@@ -1062,9 +1078,10 @@ evaluate-models --models ridge random_forest lightgbm --input morgan --input rdk
   mean by how well the molecule is supported by its nearest training neighbours,
   `p' = prior + alpha(support) * (p - prior)`. Needs `--nfolds`, since the curve is
   fitted on out-of-fold predictions. Every model appears twice, once unshrunk and once
-  as `<model> [nn-shrunk]`. **It does not work on this dataset, and the flag is off by
-  default for that reason** — see "Does neighbour support predict error?" above before
-  using it. The threshold mode steps at `--nn-support-cutoff` (default 0.25).
+  as `<model> [nn-shrunk]`. **It does not improve the metric on the CYP challenge data, and
+  the flag is off by default for that reason** — see "Does neighbour support predict error?"
+  above before using it; the behaviour on any other challenge is unmeasured. The threshold
+  mode steps at `--nn-support-cutoff` (default 0.25, a value calibrated on CYP).
   Two CSVs land in the run folder whenever the flag is on, and nothing is written when it is
   off: `nn_support.csv`, the per-target, per-split summary (`target, split, n, cutoff,
   flagged, flagged_pct, unsupported_rule, unsupported_rule_pct`, plus the support

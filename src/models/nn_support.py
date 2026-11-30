@@ -16,7 +16,7 @@ similarity as a predictor of per-molecule error, and the shrinkage is what to *d
 
 Read this before using it
 -------------------------
-**On this dataset the premise does not hold, and the flag is off by default for that reason.**
+**On the CYP challenge data the premise does not hold, and the flag is off by default for that reason.**
 Spearman correlation between a molecule's fold-excluded nearest-neighbour similarity and its
 out-of-fold absolute error, over four isoforms and two models on two feature sets, runs from -0.156
 to +0.115 — centred on zero and the *wrong sign* on half the cells. Neighbourhood disagreement (the
@@ -47,7 +47,7 @@ is scored unshrunk beside shrunk. Two controls run on every call — support per
 thresholded flag is "shrink a random X% by the same amount"). The honest use of this module on this
 dataset is to measure against both, and to leave the flag off.
 
-Why continuous, and not the "5 neighbours above Tanimoto 0.9" rule it started as: on this dataset
+Why continuous, and not the "5 neighbours above Tanimoto 0.9" rule it started as: on the CYP data
 that rule flags 100% of every split (there are zero train pairs at 0.9 for CYP1A2 and CYP2C9, and
 only 3-4 for CYP2D6 and CYP3A4), so it degenerates into one global shrink applied to everything,
 which is a worse-parameterised affine recalibration. `mode="threshold"` keeps it available for
@@ -55,7 +55,7 @@ comparison, but `ramp` is the default.
 
 A threshold can still be made to discriminate, by calibrating it as a *quantile* of the support
 distribution rather than fixing it at a similarity: `solve_cutoff(values, 0.2)` returns the cutoff
-that flags the least-supported fifth, whatever units the statistic is in. On this dataset that comes
+that flags the least-supported fifth, whatever units the statistic is in. On the CYP data that comes
 out at Tanimoto 0.27-0.31, not 0.9. It does not work on the `count` statistic, whose value is the
 same constant for every molecule here, and so has no quantile to cut at — the cleanest statement of
 why the original rule was degenerate rather than merely badly placed.
@@ -117,9 +117,9 @@ DEFAULT_THRESHOLD = 0.9
 #: The support value the threshold mode steps at: below it a molecule is shrunk, above it left alone.
 #:
 #: 0.25 rather than 0.9 because the two numbers are not the same kind of thing. 0.9 was a per-neighbour
-#: similarity inside the rule "5 neighbours above Tanimoto 0.9", and on this dataset no molecule has any
+#: similarity inside the rule "5 neighbours above Tanimoto 0.9", and on the CYP data no molecule has any
 #: such neighbour, so the rule flags 100% of every split and the flag is a constant. This is a cutoff on
-#: the support statistic itself, whose median here is about 0.30 (top-5 mean ECFP4 Tanimoto), so 0.25
+#: the support statistic itself, whose CYP median is about 0.30 (top-5 mean ECFP4 Tanimoto), so 0.25
 #: sits just below the middle of the distribution and flags a minority of molecules in every split.
 #:
 #: It is calibrated for `topk_mean`, which is a similarity in [0, 1]. The label-based statistics are
@@ -618,8 +618,8 @@ def support(
         gap         minus the distance from the model's own prediction to the neighbourhood's
                     similarity-weighted label mean, so it also needs `predictions`.
 
-    On this dataset none of them predicts out-of-fold error; see the README. The choice is exposed
-    because that is a statement about this dataset, measurable again on the next one, not a law.
+    On the CYP challenge data none of them predicts out-of-fold error; see the README. The choice is exposed
+    because that is a statement about that dataset, measurable again on the next one, not a law.
     """
     nodes = np.asarray(nodes, dtype=np.int64)
     out = np.zeros(len(nodes), dtype=float)
@@ -811,7 +811,7 @@ def solve_cutoff(values: np.ndarray, fraction: float) -> float:
 
     A fixed similarity threshold is a statement about chemistry, and on a set with no near-duplicates
     it is a statement that comes out the same for every molecule — "5 neighbours above Tanimoto 0.9"
-    flags 100% of this dataset, which is a constant, not a flag. Asking instead for "the least
+    flags 100% of the CYP data, which is a constant, not a flag. Asking instead for "the least
     supported 20%" always produces a flag that discriminates, whatever the support distribution turns
     out to look like, which is the precondition for the flag carrying any information at all.
 
@@ -1187,7 +1187,7 @@ def add_arguments(parser, run_dir_sentinel=None) -> None:
         "--nn-support-threshold, both label-free; 'spread' is minus the similarity-weighted standard "
         "deviation of those neighbours' labels and 'gap' minus the distance from the prediction to their "
         "weighted mean, both of which read the neighbourhood's labels. None of them predicts out-of-fold "
-        "error on this dataset; see the README",
+        "error on the CYP challenge data; see the README",
     )
     parser.add_argument(
         "--nn-pool-matching",
@@ -1238,8 +1238,9 @@ def add_arguments(parser, run_dir_sentinel=None) -> None:
         help=f"The support value the threshold mode steps at: a molecule below it is shrunk to the floor, one "
         f"above it is left alone (default: {DEFAULT_CUTOFF}). Unlike --nn-support-flag-fraction this does not "
         f"depend on the blind set, so the same rule applies to every split and the flag is a property of the "
-        f"molecule rather than of the cohort it arrived in. {DEFAULT_CUTOFF} suits 'topk_mean', whose median here "
-        f"is about 0.30; the label-based statistics are negative-valued and need their own cutoff",
+        f"molecule rather than of the cohort it arrived in. {DEFAULT_CUTOFF} suits 'topk_mean', whose median on "
+        f"the CYP challenge data is about 0.30, so the number is dataset-specific; the label-based statistics "
+        f"are negative-valued and need their own cutoff",
     )
     parser.add_argument(
         "--nn-support-flag-fraction",
