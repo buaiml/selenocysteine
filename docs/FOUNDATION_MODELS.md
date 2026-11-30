@@ -118,10 +118,10 @@ none of our datasets carry that yet.
 `--split-strategy` defaults to `scaffold`, the pinned split every recorded result
 is reported against. `blind_histogram` instead makes the held-out slices match the
 blind set's nearest-neighbour similarity distribution — 75% novel scaffolds rather
-than 100% — which scores lower and is **not** comparable to the pinned numbers. It is a diagnostic for
-how much the pinned split understates performance, not a reporting axis. In the
-three-model comparison that produced the 0.013 figure (average shift -0.0134, range
--0.0095 to -0.0204) the model ranking did not change.
+than 100% — which is **not** comparable to the pinned numbers. It is a diagnostic for how much the
+pinned split understates performance, not a reporting axis. Its effect here has not been measured:
+the shift it causes was measured with `evaluate-models` on feature models, and nothing says a
+fine-tuned encoder moves by the same amount.
 
 Chemprop-based models pass unknown flags (`--batch-size`, `--accelerator`,
 `--task-weights`, ...) through to `chemprop train`. `--input NAME [NAME ...]` adds
