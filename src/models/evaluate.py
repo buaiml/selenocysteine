@@ -974,8 +974,8 @@ def main() -> None:
     parser.add_argument(
         "--models",
         nargs="+",
-        default=["all"],
-        help="Models to evaluate, or 'all'. Each is a name, optionally with constructor arguments: "
+        default=["xgboost"],
+        help="Models to evaluate, or 'all'. Default: xgboost. Each is a name, optionally with constructor arguments: "
         "'ridge(loss=huber, alpha=10)' or ridge[loss=huber,alpha=10] (brackets need no shell quoting). "
         f"Available: {list(REGISTRY)}",
     )
