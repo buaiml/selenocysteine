@@ -42,33 +42,48 @@ More in [docs/DATA_EXPLORATION.md](docs/DATA_EXPLORATION.md).
 
 ## Training models
 
-`evaluate-models` is the main entry point: standardization, splitting, cross-validation, ensembling,
+`run` is the main entry point: standardization, splitting, cross-validation, ensembling,
 recalibration and export. Representations and models are listed in
 [docs/MODELS_AND_DESCRIPTORS.md](docs/MODELS_AND_DESCRIPTORS.md); every flag is in
-[docs/EVALUATE_MODELS.md](docs/EVALUATE_MODELS.md).
+[docs/RUN.md](docs/RUN.md).
 
 ```bash
-evaluate-models                                          # RDKit descriptors, xgboost
-evaluate-models --input morgan --models xgboost lightgbm # two models on one representation
-evaluate-models --input morgan --input rdkit --models xgboost   # morgan vs rdkit, separate tables
-evaluate-models --input morgan rdkit --models xgboost    # one model given both, hstacked
-evaluate-models --split butina                           # a different validation split
+run                                          # RDKit descriptors, xgboost
+run --input morgan --models xgboost lightgbm # two models on one representation
+run --input morgan --input rdkit --models xgboost   # morgan vs rdkit, separate tables
+run --input morgan rdkit --models xgboost    # one model given both, hstacked
+run --split butina                           # a different validation split
 ```
 
 ## Foundation models
 
 ```bash
-fm avail                                         # weights on disk, embedding coverage, fine-tunes
+fm list                                          # every model: weights on disk, embedding coverage, fine-tunes
+fm training-runs                                 # every training run: what it was given, its alias, its weights
 fm train --model chemeleon --datasets challenge  # fine-tune on exactly the datasets you list
 fm embed --model unimol                          # embed train+test, cached per molecule
+fm alias results/unimol/best/model_0.pth run7    # name a weights path, usable as unimol[run7]
 ```
 
 More in [docs/FOUNDATION_MODELS.md](docs/FOUNDATION_MODELS.md).
 
+## The feature cache
+
+Every representation is cached per molecule, so a molecule is featurized once across every split, seed
+and model.
+
+```bash
+rep list                   # what is cached, and how complete
+rep embed chemeleon morgan # fill the cache (or `all`)
+rep stats all              # score the embeddings: probe R2, neighbour recall, rank, roughness, shift
+```
+
+More in [docs/MODELS_AND_DESCRIPTORS.md](docs/MODELS_AND_DESCRIPTORS.md).
+
 ## Ensembling
 
 ```bash
-evaluate-models --input rdkit --input morgan --models xgboost tabpfn --nfolds 3 --ensemble nnls
+run --input rdkit --input morgan --models xgboost tabpfn --nfolds 3 --ensemble nnls
 ```
 
 Stackers, filters, deduplication and recalibration: [docs/ENSEMBLING.md](docs/ENSEMBLING.md).
@@ -76,8 +91,8 @@ Stackers, filters, deduplication and recalibration: [docs/ENSEMBLING.md](docs/EN
 ## Plots
 
 ```bash
-evaluate-models --plots train-test heldout-skew --plots-terminal
-plot-results predictions.csv                     # redraw from a saved export
+run --plots train-test heldout-skew --plots-terminal
+plot predictions.csv                     # redraw from a saved export
 ```
 
 More in [docs/PLOTTING.md](docs/PLOTTING.md).
@@ -85,8 +100,8 @@ More in [docs/PLOTTING.md](docs/PLOTTING.md).
 ## Predicting the blinded set
 
 ```bash
-evaluate-models --predict-blind        # one CSV per (model, input) in the run folder
-evaluate-models --unblinded            # score against released labels once they exist
+run --predict-blind        # one CSV per (model, input) in the run folder
+run --unblinded            # score against released labels once they exist
 ```
 
 ## Leaderboard
@@ -94,20 +109,20 @@ evaluate-models --unblinded            # score against released labels once they
 Once submissions are live, snapshot the leaderboard and pull every linked method report and repo:
 
 ```bash
-download-leaderboard
-leaderboard-lit --fetch
+leaderboard download
+leaderboard scrape --fetch
 ```
 
 More in [docs/LEADERBOARD.md](docs/LEADERBOARD.md).
 
 ## Logging
 
-Every `evaluate-models` and `fm train` run gets its own folder under `results/runs/` holding its command,
+Every `run` and `fm train` run gets its own folder under `results/runs/` holding its command,
 git commit, log, tables and exports.
 
 ```bash
-list-runs
-list-runs RUN_ID
+logs list
+logs show RUN_ID
 ```
 
 More in [docs/LOGGING.md](docs/LOGGING.md).
@@ -117,9 +132,10 @@ More in [docs/LOGGING.md](docs/LOGGING.md).
 `.qsub` wrappers in `scripts/` forward every argument to the CLI command they wrap:
 
 ```bash
-qsub scripts/evaluate_models.qsub --input rdkit --models tabpfn
-qsub scripts/train_model.qsub --model chemeleon --datasets challenge pubchem:CYP1A2
-qsub scripts/foundation_representations.qsub --model unimol
+qsub scripts/run.qsub --input rdkit --models tabpfn
+qsub scripts/fm.qsub train --model chemeleon --datasets challenge pubchem:CYP1A2
+qsub scripts/fm.qsub embed --model unimol
+qsub scripts/rep.qsub embed chemeleon monroe
 ```
 
 ## .env

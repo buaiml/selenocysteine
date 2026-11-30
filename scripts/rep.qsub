@@ -1,8 +1,8 @@
 #!/bin/bash -l
-#$ -N representations
+#$ -N rep
 #$ -j y
-#$ -o representations.qlog
-#$ -l h_rt=12:00:00           # raise for the xtb blocks: qsub -l h_rt=48:00:00 scripts/representations.qsub ...
+#$ -o rep.qlog
+#$ -l h_rt=12:00:00           # raise for the xtb blocks: qsub -l h_rt=48:00:00 scripts/rep.qsub ...
 #$ -l gpus=1
 #$ -l gpu_c=9.0               # keep: older GPUs lack kernels for our torch build
 #$ -pe omp 4
@@ -19,20 +19,21 @@ python -c "import torch; print('torch', torch.__version__, 'cuda', torch.version
 
 # The cache is keyed by SMILES over train.csv + test.csv, so both must be present.
 # Data is gitignored; fetch it once on the cluster (skips files already present):
-#   download-data
+#   data fetch all
 if [ ! -f data/train.csv ] || [ ! -f data/test.csv ]; then
-    echo "Missing data/train.csv or data/test.csv. Run download-data first." >&2
+    echo "Missing data/train.csv or data/test.csv. Run \`data fetch all\` first." >&2
     exit 1
 fi
 
-# Args are the representations to embed; the script runs `representations --embed <args>`.
-# Only molecules missing from the cache are computed, so re-running after new data is cheap.
-#   qsub scripts/representations.qsub chemeleon monroe
-#   qsub scripts/representations.qsub unimol[/path/to/model_0.pth] atom_jepa[/path/encoder.pt]
-#   qsub scripts/representations.qsub all          # includes the slow xtb blocks; give it 48h
+# Every argument goes to `rep`. Only molecules missing from the cache are computed, so re-running
+# after new data is cheap.
+#   qsub scripts/rep.qsub embed chemeleon monroe
+#   qsub scripts/rep.qsub embed unimol[/path/to/model_0.pth] atom_jepa[/path/encoder.pt]
+#   qsub scripts/rep.qsub embed all          # includes the slow xtb blocks; give it 48h
+#   qsub scripts/rep.qsub stats all
 if [ "$#" -eq 0 ]; then
-    echo "Pass the representations to embed, e.g. chemeleon monroe (or all)." >&2
+    echo "Pass a rep subcommand, e.g. embed chemeleon monroe (or embed all)." >&2
     exit 1
 fi
 
-representations --embed "$@"
+rep "$@"

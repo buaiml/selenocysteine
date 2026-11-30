@@ -1,6 +1,6 @@
-"""Per-run folders in `<RESULTS_FOLDER>/runs`, and the `list-runs` CLI that reads them back.
+"""Per-run folders in `<RESULTS_FOLDER>/runs`, and the `logs` CLI that reads them back.
 
-Every `fm train` and `evaluate-models` run gets its own folder, `<id>__<kind>__<flags>/`:
+Every `fm train` and `run` run gets its own folder, `<id>__<kind>__<flags>/`:
 
     0007__train__model=unimol_datasets=challenge_seed=43/
     0008__eval__models=xgb+rf_split=butina/
@@ -13,8 +13,8 @@ differ from their default (`key=value`, `+` between list items, a bare `key` for
 with a header (full command, git commit, start time) and ends with a `# finished:` line holding status and duration.
 Everything else the run produces is written beside it, so a result never loses the log explaining how it was made.
 
-Logs written before run folders existed are flat `<id>__<kind>__<flags>.log` files; `list-runs` still reads those,
-and `list-runs --migrate` moves them into folders.
+Logs written before run folders existed are flat `<id>__<kind>__<flags>.log` files; `logs list` still reads those,
+and `logs list --migrate` moves them into folders.
 """
 
 import argparse
@@ -43,7 +43,7 @@ from data_tools.paths import RESULTS_DIR
 RUNS_DIR = RESULTS_DIR / "runs"
 KINDS = ("train", "eval")
 _NAME = re.compile(r"^(\d+)__(train|eval)(?:__(.*))?$")
-_FLAT_NAME = re.compile(r"^(\d+)__(train|eval)(?:__(.*))?\.log$")  # the pre-folder layout, still read by list-runs
+_FLAT_NAME = re.compile(r"^(\d+)__(train|eval)(?:__(.*))?\.log$")  # the pre-folder layout, still read by `logs`
 LOG_NAME = "run.log"
 _MAX_FLAGS = 150  # characters of flags kept in a filename; the full command is in the log header
 _END_OF_HEADER = "# ---"
@@ -383,43 +383,28 @@ def _table(runs: list[RunInfo]) -> str:
     return "\n".join(("  ".join(cell.ljust(width) for cell, width in zip(row, widths)) + "  " + row[5]).rstrip() for row in rows)
 
 
-def main(argv: list[str] | None = None) -> None:
-    """Entry point for the list-runs CLI."""
-    parser = argparse.ArgumentParser(prog="list-runs", description="List previous `fm train` and evaluate-models runs, newest first.")
-    parser.add_argument("run_id", nargs="?", type=int, help="Show one run in full: command, commit, log path and the end of its output")
-    parser.add_argument("--train-model", action="store_true", help="Only `fm train` runs")
-    parser.add_argument("--eval", action="store_true", help="Only evaluate-models runs")
-    parser.add_argument("-n", type=int, default=None, metavar="N", help="Only the newest N runs")
-    parser.add_argument("--dir", type=Path, default=RUNS_DIR, help="Folder with the run logs (default: <RESULTS_FOLDER>/runs)")
-    parser.add_argument("--tail", type=int, default=20, help="Lines of output shown for a single run (default: 20)")
-    parser.add_argument(
-        "--migrate",
-        action="store_true",
-        help="Move logs written in the old flat layout into their own run folder (0001__eval__x.log becomes "
-        "0001__eval__x/run.log) and exit. Safe to run twice; leaves folders that already exist alone",
-    )
-    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+def _show(args: argparse.Namespace) -> None:
+    """`logs show RUN_ID`: one run's command, commit, status and the end of its output."""
+    runs = list_runs(args.dir)
+    run = next((r for r in runs if r.id == args.run_id), None)
+    if run is None:
+        sys.exit(f"No run {args.run_id:04d} in {args.dir}")
+    text = run.path.read_text(encoding="utf-8", errors="replace").splitlines()
+    end = text.index(_END_OF_HEADER) if _END_OF_HEADER in text else 0
+    print("\n".join(text[:end]))
+    print(f"# log: {run.path}\n# status: {run.status} {run.duration}".rstrip())
+    print(_END_OF_HEADER)
+    print("\n".join(text[end + 1:][-args.tail:]))
 
+
+def _list(args: argparse.Namespace) -> None:
+    """`logs list`: every run, newest first."""
     if args.migrate:
         moved = migrate_flat_logs(args.dir)
         print(f"Moved {len(moved)} log(s) into run folders in {args.dir}")
         return
-
-    runs = list_runs(args.dir)
-    if args.run_id is not None:
-        run = next((r for r in runs if r.id == args.run_id), None)
-        if run is None:
-            sys.exit(f"No run {args.run_id:04d} in {args.dir}")
-        text = run.path.read_text(encoding="utf-8", errors="replace").splitlines()
-        end = text.index(_END_OF_HEADER) if _END_OF_HEADER in text else 0
-        print("\n".join(text[:end]))
-        print(f"# log: {run.path}\n# status: {run.status} {run.duration}".rstrip())
-        print(_END_OF_HEADER)
-        print("\n".join(text[end + 1:][-args.tail:]))
-        return
-
-    wanted = {kind for kind, flag in (("train", args.train_model), ("eval", args.eval)) if flag} or set(KINDS)
-    runs = [r for r in runs if r.kind in wanted]
+    wanted = {kind for kind, flag in (("train", args.train), ("eval", args.eval)) if flag} or set(KINDS)
+    runs = [r for r in list_runs(args.dir) if r.kind in wanted]
     if args.n is not None:
         runs = runs[: args.n]
     if not runs:
@@ -427,6 +412,42 @@ def main(argv: list[str] | None = None) -> None:
         return
     print(_table(runs))
     print(f"\n{len(runs)} run{'s' if len(runs) != 1 else ''} in {args.dir}")
+
+
+def build_parser(prog: str = "logs") -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog=prog, description="Previous `fm train` and `run` runs: what was run, when, and how it ended.")
+    commands = parser.add_subparsers(dest="command", metavar="{list,show}")
+
+    def folder(sub: argparse.ArgumentParser) -> None:
+        sub.add_argument("--dir", type=Path, default=RUNS_DIR, help="Folder with the run logs (default: <RESULTS_FOLDER>/runs)")
+
+    listing = commands.add_parser("list", help="List runs, newest first")
+    listing.add_argument("--train", action="store_true", help="Only `fm train` runs")
+    listing.add_argument("--eval", action="store_true", help="Only `run` (model evaluation) runs")
+    listing.add_argument("-n", type=int, default=None, metavar="N", help="Only the newest N runs")
+    listing.add_argument(
+        "--migrate",
+        action="store_true",
+        help="Move logs written in the old flat layout into their own run folder (0001__eval__x.log becomes "
+        "0001__eval__x/run.log) and exit. Safe to run twice; leaves folders that already exist alone",
+    )
+    folder(listing)
+    listing.set_defaults(run=_list)
+
+    show = commands.add_parser("show", help="Show one run in full: command, commit, log path and the end of its output")
+    show.add_argument("run_id", type=int, help="Run id, as `logs list` prints it")
+    show.add_argument("--tail", type=int, default=20, help="Lines of output shown (default: 20)")
+    folder(show)
+    show.set_defaults(run=_show)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Entry point for the `logs` CLI; a bare `logs` lists."""
+    argv = sys.argv[1:] if argv is None else argv
+    parser = build_parser()
+    args = parser.parse_args(argv or ["list"])
+    args.run(args)
 
 
 if __name__ == "__main__":

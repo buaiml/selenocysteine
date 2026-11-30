@@ -33,7 +33,7 @@ Extra flags (--huber-delta, --label-noise, --label-shrink, --lr-decay, --mpn-dro
 --ffn-dropout, ...) are described in models.chemprop_ext.
 
 Extra molecule features. `--input NAME [NAME ...]` (any registered representation,
-e.g. rdkit, morgan, cyp_mech_v1; see `evaluate-models --help`) is computed for every
+e.g. rdkit, morgan, cyp_mech_v1; see `run --help`) is computed for every
 stage's molecules, cached in data/features/ per molecule, and passed to chemprop as
 `--descriptors-path`. Non-finite values are set to 0 with a warning, so no molecule is
 dropped. chemprop scales these features by default (`--no-descriptor-scaling` turns it off).

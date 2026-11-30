@@ -1,15 +1,15 @@
-# evaluate-models
+# run
 
 *Draft.* The main entry point: standardize, split, fit, cross-validate, ensemble, recalibrate, plot and
 export. Every flag has `--help`; this page is the long form.
 
 ```bash
-evaluate-models --targets 2D6 3A4                       # two of the scored targets
-evaluate-models --input morgan                          # one representation
-evaluate-models --input count_morgan rdkit --split butina --seed 0
-evaluate-models --input all                             # every representation on its own, one table
-evaluate-models --models ridge --input morgan --predictions-out results/validation/morgan.csv
-evaluate-models --input morgan --unblinded              # also score on released test labels
+run --targets 2D6 3A4                       # two of the scored targets
+run --input morgan                          # one representation
+run --input count_morgan rdkit --split butina --seed 0
+run --input all                             # every representation on its own, one table
+run --models ridge --input morgan --predictions-out results/validation/morgan.csv
+run --input morgan --unblinded              # also score on released test labels
 ```
 
 Related pages: representations and models in [MODELS_AND_DESCRIPTORS.md](MODELS_AND_DESCRIPTORS.md),
@@ -30,14 +30,14 @@ narrowing is a compute lever as well as a reporting one.
 ## Splits
 
 `data_tools.load.load_data` supports `random`, `scaffold` (Bemis-Murcko), `butina` (Tanimoto cluster),
-`blind_histogram` and `analog_series` train/val splits; `evaluate-models` exposes them as `--split` and
+`blind_histogram` and `analog_series` train/val splits; `run` exposes them as `--split` and
 `--seed`. `blind_histogram` makes the validation slice match the nearest-neighbour similarity distribution
 of the blinded set; `analog_series` holds out analogues of the most potent compounds while keeping those
 parents in train, reproducing how the CYP blind set was built. Both need the blinded file present.
 
 `blind_histogram` holds out 75% novel scaffolds rather than 100%, so it scores lower than `scaffold` and
 is not comparable to it: it says how much the pinned split understates performance, it is not a reporting
-axis. Measured here with `evaluate-models` over three feature models, the shift averaged -0.0134 (range
+axis. Measured here with `run` over three feature models, the shift averaged -0.0134 (range
 -0.0095 to -0.0204) and the model ranking did not change. That measurement is this evaluator's; it says
 nothing about a fine-tuned encoder under `fm train --split-strategy blind_histogram`.
 
@@ -47,10 +47,10 @@ A model name carries its own arguments: `name[key=value, ...]`, or `name(key=val
 is quoted. Square brackets exist because parentheses need quoting and brackets do not.
 
 ```bash
-evaluate-models --models xgboost[max_depth=8,learning_rate=0.03]
-evaluate-models --models "ridge(alpha=10, loss=huber)" lightgbm[num_leaves=64]
-evaluate-models --models knn[metric=tanimoto,n_neighbors=5] --input morgan
-evaluate-models --models tabpfn[pca=None,device=cpu]
+run --models xgboost[max_depth=8,learning_rate=0.03]
+run --models "ridge(alpha=10, loss=huber)" lightgbm[num_leaves=64]
+run --models knn[metric=tanimoto,n_neighbors=5] --input morgan
+run --models tabpfn[pca=None,device=cpu]
 ```
 
 Inputs use the same shape where they take options at all: `nn_features[space=rdkit,k=10,power=2]`, and
@@ -77,7 +77,7 @@ the result tables and the exported CSVs (the run folder keeps the string as you 
 of one model can sit in the same run and stay distinguishable:
 
 ```bash
-evaluate-models --models xgboost xgboost[max_depth=3] xgboost[max_depth=12] --input rdkit --nfolds 5
+run --models xgboost xgboost[max_depth=3] xgboost[max_depth=12] --input rdkit --nfolds 5
 ```
 
 Arguments the evaluator sets itself still win: `--nseeds` overrides `random_state` per seed, so seeding is
@@ -107,7 +107,7 @@ validation predictions for every selected model, input set, and target — bare 
 `predictions.csv` in the run folder, or pass a path. When blind-set
 predictions are computed, via `--predict-blind` or `--plots train-test`, it also writes a
 sibling `<stem>.blind.csv`, `molecule,target,model,input,split,seed,y_pred`, which
-`plot-results` reads; `--predict-blind` separately writes one
+`plot` reads; `--predict-blind` separately writes one
 `<run folder>/<model>_<input>_blind_predictions.csv` per model and input:
 
 ```text
@@ -157,8 +157,8 @@ cached representations (`data_tools.inputs.featurize`) and the merged table the 
 off (`models.training.common.merge_stage`) alike. Without it, the same molecule spelled two ways in train
 and blind gets two cache rows and two different feature vectors.
 
-`--standardization` picks the mode on `evaluate-models`, `foundation-model train`, `representations` and
-the other `foundation-model` subcommands:
+`--standardization` picks the mode on `run`, `fm train`, `representations` and
+the other `fm` subcommands:
 
 | Mode | What it does |
 | --- | --- |

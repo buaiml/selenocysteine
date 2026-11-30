@@ -702,7 +702,7 @@ def write_reports(out: Path, rows: list[dict]) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(prog="leaderboard scrape", description=__doc__.split("\n\n")[0])
     parser.add_argument(
         "csvs",
         nargs="*",

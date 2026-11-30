@@ -1,8 +1,9 @@
 """The `foundation-model` (or `fm`) CLI: which foundation models exist, which fine-tunes are on this machine,
 embedding molecules with them, and training new fine-tunes.
 
-  fm avail                                  # every foundation model: pretrained weights, fine-tunes, sizes
-  fm finetunes [--models unimol chemeleon]  # fine-tuned weights on disk: alias, size, embedding status, path
+  fm list                                   # every foundation model: pretrained weights, fine-tunes, sizes
+  fm training-runs [--models unimol]        # every training run: what it was given, its alias, its weights path
+  fm alias results/unimol/best/model_0.pth my_run   # name a weights path, usable as unimol[my_run]
   fm embed [--model unimol] [--dataset NAME ...] [--only pretrained|finetuned]
   fm train --model chemeleon --datasets challenge pubchem:CYP1A2   # see `fm train --model X --help`
 
@@ -30,12 +31,12 @@ from rich.text import Text
 
 from data_tools import standardization
 from data_tools.paths import DATA_DIR, FEATURE_DIR, RESULTS_DIR
-from models.run_log import RUNS_DIR, clean_interrupt
+from models.run_log import RUNS_DIR, clean_interrupt, list_runs
 from representations.atom_jepa import cache_name as atom_jepa_cache_name
 from representations.atom_jepa import cache_prefix as atom_jepa_cache_prefix
 from representations.chemprop_weights import cache_name as chemprop_cache_name
 from representations.chemprop_weights import cache_prefix as chemprop_cache_prefix
-from representations.foundation_alias import ensure_aliases
+from representations.foundation_alias import ALIAS_FILE, ensure_aliases, set_alias
 from representations.unimol import MODEL_SIZE as UNIMOL_SIZE
 from representations.unimol import PRETRAINED_CACHE_STEM as UNIMOL_PRETRAINED_CACHE_STEM
 from representations.unimol import cache_name as unimol_cache_name
@@ -442,7 +443,7 @@ def _render(columns: list[Column], rows: list[list[str]], drop: list[str], keep:
     return table
 
 
-def _avail(args: argparse.Namespace) -> None:
+def _list(args: argparse.Namespace) -> None:
     coverage = Coverage(args.cache_dir, _train_test(args.data_dir), "train+test")
     finetunes = discover()
     rows = []
@@ -467,53 +468,83 @@ def _avail(args: argparse.Namespace) -> None:
     console.print(_render(columns, rows, drop=["About", "Train"]))
     console.print(
         f"[dim]Pretrained = encoder weights on disk (downloaded on first use). Embedded = its cached molecules out of the "
-        f"{coverage.label} set in {args.cache_dir}. `fm finetunes` lists the fine-tunes; `fm train --model NAME` makes one.[/]"
+        f"{coverage.label} set in {args.cache_dir}. `fm training-runs` lists the fine-tunes and what made them; "
+        f"`fm train --model NAME` makes one.[/]"
     )
 
 
-def _finetunes(args: argparse.Namespace) -> None:
-    coverage = Coverage(args.cache_dir, _train_test(args.data_dir), "train+test")
-    found = [f for f in discover() if not args.models or f.model in args.models]
-    if not found:
+def _flag_fields(flags: str) -> dict[str, str]:
+    """The `key=value` pairs a run folder's name records, as a dict (bare flags map to "")."""
+    fields = {}
+    for part in flags.split():
+        key, _, value = part.partition("=")
+        fields[key] = value
+    return fields
+
+
+def _training_runs(args: argparse.Namespace) -> None:
+    """`fm training-runs`: what each training run was given, and where its weights landed."""
+    runs = [r for r in list_runs(args.dir) if r.kind == "train"]
+    weights_by_run = {}
+    for f in discover(args.dir):
+        weights_by_run.setdefault(f.name, []).append(f)
+
+    rows = []
+    for run in runs:
+        fields = _flag_fields(run.flags)
+        model = fields.pop("model", "")
+        if args.models and model not in args.models:
+            continue
+        datasets = fields.pop("datasets", "[dim]challenge[/]")
+        found = weights_by_run.get(run.path.parent.name, [])
+        aliases = ", ".join(f.alias for f in found) or "[dim]-[/]"
+        where = _display_path(found[0].weights.parent) if found else _display_path(run.path.parent)
+        status = run.status if run.status == "ok" else f"[yellow]{run.status}[/]"
+        rows.append([
+            str(run.id),
+            model or "[dim]?[/]",
+            escape(datasets),
+            escape(" ".join(f"{k}={v}" if v else k for k, v in fields.items())) or "[dim]defaults[/]",
+            escape(aliases),
+            f"{status} {run.duration}".strip(),
+            escape(where),
+        ])
+
+    if not rows:
         wanted = f" for {', '.join(args.models)}" if args.models else ""
-        print(f"No fine-tuned weights{wanted} in {RUNS_DIR} or " + ", ".join(str(k.home()) for k in KINDS.values()), file=sys.stderr)
+        print(f"No training runs{wanted} in {args.dir}", file=sys.stderr)
         sys.exit(1)
+    if args.n:
+        rows = rows[: args.n]
 
     columns = [
-        Column("Model", style="bold"),
+        Column("Run", style="bold"),
+        Column("Model"),
+        Column("Data", fold=28),
+        Column("Parameters", fold=40),
         Column("Alias"),
-        Column("Size", "right"),
-        Column("Embedded", "right"),
-        Column("Run"),
-        Column("Fine-tune", fold=24),
+        Column("Status"),
         Column("Path", fold=1 << 30),  # counted at full width: shown only when it fits whole
     ]
-    rows = [
-        [
-            f.model,
-            escape(f.alias),
-            _size(f.weights.stat().st_size),
-            coverage.cell(coverage.stem(f.spec, f.kind)),
-            escape(f.run),
-            escape(f.name),
-            escape(_display_path(f.weights)),
-        ]
-        for f in found
-    ]
-    if not any(r[4] for r in rows):  # no folder holds several runs
-        columns.pop(4)
-        rows = [r[:4] + r[5:] for r in rows]
-    if args.no_paths:
-        columns.pop()
-        rows = [r[:-1] for r in rows]
-    show = {"Path"} if args.paths else set()
-    table = _render(columns, rows, drop=["Path", "Fine-tune", "Run"], keep=show)
+    table = _render(columns, rows, drop=["Path", "Parameters", "Data"], keep={"Path"} if args.paths else set())
     console.print(table)
     shown = {c.header for c in table.columns}
-    note = f"Embedded = cached molecules out of the {coverage.label} set in {args.cache_dir}. "
-    note += "Use an alias as chemprop[ALIAS], unimol[ALIAS], atom_jepa[ALIAS] wherever an input is accepted"
-    note += "" if "Path" in shown or args.no_paths else "; --paths shows the weights paths"
-    console.print(f"[dim]{note}.[/]")
+    note = "Use an alias as chemprop[ALIAS], unimol[ALIAS], atom_jepa[ALIAS] wherever an input is accepted"
+    note += "" if "Path" in shown else "; --paths shows the weights paths"
+    console.print(f"[dim]{note}. `fm list` shows the models themselves.[/]")
+
+
+def _alias(args: argparse.Namespace) -> None:
+    """`fm alias PATH NAME`: name a weights path so it can be used as model[NAME]."""
+    target = Path(args.path).expanduser()
+    if not target.exists():
+        print(f"Warning: {args.path} does not exist (alias saved anyway)", file=sys.stderr)
+    try:
+        set_alias(args.path, args.alias)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)
+    console.print(f"{args.alias} -> {args.path}  [dim](saved in {ALIAS_FILE})[/]")
 
 
 def _dataset_molecules(references: list[str], data_dir: Path) -> pl.DataFrame:
@@ -539,7 +570,7 @@ def _embed_targets(args: argparse.Namespace) -> list[tuple[str, str]]:
             targets.append((f"{f.model} {f.alias}", f.spec))
             continue
         if name not in CATALOG:
-            raise SystemExit(f"fm embed: {name!r} is neither a foundation model ({', '.join(CATALOG)}) nor a fine-tune alias (see `fm finetunes`)")
+            raise SystemExit(f"fm embed: {name!r} is neither a foundation model ({', '.join(CATALOG)}) nor a fine-tune alias (see `fm training-runs`)")
         foundation = CATALOG[name]
         if args.only != "finetuned" and foundation.pretrained:
             targets.append((f"{name} pretrained", foundation.pretrained))
@@ -587,19 +618,27 @@ def _common(parser: argparse.ArgumentParser) -> None:
 
 def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog=prog, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    commands = parser.add_subparsers(dest="command", required=True, metavar="{avail,finetunes,embed,train}")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="{list,training-runs,train,embed,alias}")
 
-    avail = commands.add_parser("avail", help="List every foundation model, its pretrained weights and fine-tunes, with sizes")
-    _common(avail)
-    avail.set_defaults(run=_avail)
+    listing = commands.add_parser("list", help="List every foundation model, its pretrained weights and fine-tunes, with sizes")
+    _common(listing)
+    listing.set_defaults(run=_list)
 
-    finetunes = commands.add_parser("finetunes", help="List the fine-tuned weights on this machine: alias, size, embedding status, path")
-    finetunes.add_argument("--models", nargs="+", choices=TRAINABLE, metavar="MODEL", help=f"Only these models ({', '.join(TRAINABLE)})")
-    shown = finetunes.add_mutually_exclusive_group()
-    shown.add_argument("--paths", action="store_true", help="Always show the weights path, even when the terminal is narrow")
-    shown.add_argument("--no-paths", action="store_true", help="Never show the weights path (the alias stands in for it)")
-    _common(finetunes)
-    finetunes.set_defaults(run=_finetunes)
+    runs = commands.add_parser(
+        "training-runs",
+        help="List the training runs on this machine: what each was given, its alias, and where its weights are",
+    )
+    runs.add_argument("--models", nargs="+", choices=TRAINABLE, metavar="MODEL", help=f"Only these models ({', '.join(TRAINABLE)})")
+    runs.add_argument("-n", type=int, default=None, metavar="N", help="Only the newest N runs")
+    runs.add_argument("--dir", type=Path, default=RUNS_DIR, help="Folder holding the run folders (default: <RESULTS_FOLDER>/runs)")
+    runs.add_argument("--paths", action="store_true", help="Always show the weights path, even when the terminal is narrow")
+    _common(runs)
+    runs.set_defaults(run=_training_runs)
+
+    alias = commands.add_parser("alias", help="Name a weights path, so it can be used as model[NAME] wherever an input is accepted")
+    alias.add_argument("path", help="Weights file, or a checkpoint directory")
+    alias.add_argument("alias", help="Short name to save")
+    alias.set_defaults(run=_alias)
 
     embed = commands.add_parser(
         "embed",
@@ -610,7 +649,7 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
         nargs="+",
         metavar="MODEL",
         help=f"Foundation models ({', '.join(CATALOG)}: the pretrained encoder and every fine-tune of it) or fine-tune "
-        "aliases from `fm finetunes` (that one run). Default: all of them",
+        "aliases from `fm training-runs` (that one run). Default: all of them",
     )
     embed.add_argument(
         "--only",

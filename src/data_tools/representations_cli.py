@@ -18,7 +18,7 @@ from data_tools.inputs import INPUT_REGISTRY, featurize, is_known_input, is_supe
 from data_tools.datasets import challenge
 from data_tools.load import load_data, load_test, load_train, test_file, train_file
 from representations.embedding_metrics import evaluate_embedding, evaluate_shift, fingerprint_shift
-from representations.foundation_alias import ALIAS_FILE, load_aliases, set_alias
+from representations.foundation_alias import load_aliases
 from data_tools.paths import DATA_DIR, FEATURE_DIR
 from models.run_log import clean_interrupt
 
@@ -26,7 +26,7 @@ console = Console()
 
 
 def _molecules(data_dir: Path) -> pl.DataFrame:
-    """Unique SMILES of the challenge train and blinded test sets: what evaluate-models featurizes.
+    """Unique SMILES of the challenge train and blinded test sets: what `run` featurizes.
 
     Standardized under the active mode, so the molecule count and the --check
     coverage column are counted in the same spelling the cache is keyed on.
@@ -142,7 +142,7 @@ def _reject_supervised(names: list[str], action: str) -> None:
     if supervised:
         print(
             f"Cannot {action} {supervised}: these are built from the training labels and a fold split, "
-            "so they have no fold-independent cached form. Use them through `evaluate-models --input`, "
+            "so they have no fold-independent cached form. Use them through `run --input`, "
             "which holds a fold out for them.",
             file=sys.stderr,
         )
@@ -272,110 +272,119 @@ def _evaluate(args: argparse.Namespace) -> None:
     console.print(f"\n[dim]{_METRIC_LEGEND}[/]")
 
 
-def main() -> None:
-    """Entry point for the representations CLI."""
-    with clean_interrupt("representations"):
-        _run()
+def main(argv: list[str] | None = None) -> None:
+    """Entry point for the representations CLI (`rep`)."""
+    with clean_interrupt("rep"):
+        _run(argv)
 
 
-def _run() -> None:
-    """Parse the arguments and do the requested work."""
-    parser = argparse.ArgumentParser(description="Inspect, fill, or evaluate the representation feature cache.")
-    parser.add_argument("--check", action="store_true", help="Show which representations are cached and how complete they are")
-    parser.add_argument(
-        "--evaluate",
+def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog=prog, description="Inspect, fill, or score the representation feature cache.")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="{list,embed,stats}")
+
+    def shared(sub: argparse.ArgumentParser) -> None:
+        sub.add_argument("--data-dir", type=Path, default=DATA_DIR, help=f"Directory containing {train_file()} and {test_file()}")
+        sub.add_argument("--cache-dir", type=Path, default=FEATURE_DIR, help="Directory for cached feature matrices")
+        standardization.add_argument(sub)
+
+    listing = commands.add_parser("list", help="Show which representations are cached and how complete they are")
+    shared(listing)
+    listing.set_defaults(run=_list)
+
+    embed = commands.add_parser(
+        "embed",
+        help="Compute and cache representations for the train and test molecules (only uncached molecules are computed)",
+    )
+    embed.add_argument(
+        "names",
         nargs="+",
         metavar="REPRESENTATION",
-        help="Score these representations (a registered name, chemprop[/path/to/weights], or 'all') on a "
-        "train/val split: probe and kNN R2, Tanimoto-neighbour recall, effective rank, roughness, "
-        "train-to-val NN distance, train-vs-val AUC, MMD, and error vs distance. Uses the cache, computing what is missing.",
+        help="A registered name, chemprop[/path/to/weights], unimol[/path/to/model_0.pth], atom_jepa[/path/encoder.pt], "
+        "monroe[/path/to/checkpoint], or 'all'",
     )
-    parser.add_argument(
+    shared(embed)
+    embed.set_defaults(run=_embed)
+
+    stats = commands.add_parser(
+        "stats",
+        help="Score representations on a train/val split: probe and kNN R2, neighbour recall, rank, roughness, shift",
+    )
+    stats.add_argument(
+        "names",
+        nargs="+",
+        metavar="REPRESENTATION",
+        help="A registered name, chemprop[/path/to/weights], or 'all'. Uses the cache, computing what is missing",
+    )
+    stats.add_argument(
         "--test",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help=f"With --evaluate, also measure the blinded {DATA_DIR.name}/{test_file()} against all of {train_file()} "
+        help=f"Also measure the blinded {DATA_DIR.name}/{test_file()} against all of {train_file()} "
         "(distance metrics only: NN ratio, Out, AUC, MMD p; no labels are needed). Default on; --no-test skips it",
     )
-    parser.add_argument("--split", default="scaffold", choices=["random", "scaffold", "butina"], help="Split for --evaluate (default: scaffold)")
-    parser.add_argument("--val-split", type=float, default=0.2, help="Validation fraction for --evaluate")
-    parser.add_argument("--seed", type=int, default=42, help="Seed for the split and the subsampling in --evaluate")
-    parser.add_argument("--butina-cutoff", type=float, default=0.4, help="Tanimoto distance cutoff for --split butina")
-    parser.add_argument("--targets", nargs="+", help="Label columns for --evaluate (default: every *_pIC50_direct_inhibition)")
-    parser.add_argument(
+    stats.add_argument("--split", default="scaffold", choices=["random", "scaffold", "butina"], help="Split to score on (default: scaffold)")
+    stats.add_argument("--val-split", type=float, default=0.2, help="Validation fraction")
+    stats.add_argument("--seed", type=int, default=42, help="Seed for the split and the subsampling")
+    stats.add_argument("--butina-cutoff", type=float, default=0.4, help="Tanimoto distance cutoff for --split butina")
+    stats.add_argument("--targets", nargs="+", help="Label columns (default: the scored dataset's)")
+    stats.add_argument(
         "--max-samples",
         type=int,
         default=3000,
-        help="Cap on molecules used by the pairwise metrics (recall, rank, AUC) in --evaluate",
+        help="Cap on molecules used by the pairwise metrics (recall, rank, AUC)",
     )
-    parser.add_argument(
-        "--embed",
-        nargs="+",
-        metavar="REPRESENTATION",
-        help="Compute and cache these representations for the train and test molecules "
-        "(a registered name, chemprop[/path/to/weights], unimol[/path/to/model_0.pth], atom_jepa[/path/encoder.pt], "
-        "monroe[/path/to/checkpoint], or 'all'). Only uncached molecules are computed.",
-    )
-    parser.add_argument(
-        "--alias",
-        nargs=2,
-        metavar=("PATH", "ALIAS"),
-        help="Give a foundation-model weights path (or a monroe checkpoint directory) a short alias, usable as "
-        f"chemprop[ALIAS], unimol[ALIAS], atom_jepa[ALIAS] or monroe[ALIAS]. Saved in {ALIAS_FILE}.",
-    )
-    parser.add_argument("--data-dir", type=Path, default=DATA_DIR, help=f"Directory containing {train_file()} and {test_file()}")
-    parser.add_argument("--cache-dir", type=Path, default=FEATURE_DIR, help="Directory for cached feature matrices")
-    standardization.add_argument(parser)
-    args = parser.parse_args()
-    standardization.set_mode(args.standardization)
+    shared(stats)
+    stats.set_defaults(run=_stats)
+    return parser
 
-    if not args.check and not args.embed and not args.alias and not args.evaluate:
-        parser.error("pass --check, --embed, --alias and/or --evaluate")
-    if args.evaluate and not 0.0 < args.val_split < 1.0:
-        parser.error(f"--val-split must be in (0, 1), got {args.val_split}")
 
-    if args.alias:
-        path, alias = args.alias
-        target = Path(path).expanduser()
-        if not target.exists():
-            print(f"Warning: {path} does not exist (alias saved anyway)", file=sys.stderr)
-        try:
-            set_alias(path, alias)
-        except ValueError as exc:
-            parser.error(str(exc))
-        # a monroe checkpoint is a directory (config.json + weights.pt), the others a single weights file
-        kind = (
-            "unimol" if target.suffix == ".pth"
-            else "atom_jepa" if target.name == "encoder.pt"
-            else "monroe" if target.is_dir()
-            else "chemprop"
+def _list(args: argparse.Namespace) -> None:
+    """`rep list`: the cache, one row per representation."""
+    smiles = set(_molecules(args.data_dir)["SMILES"].to_list()) if (args.data_dir / train_file()).exists() else None
+    _check(args.cache_dir, smiles)
+
+
+def _embed(args: argparse.Namespace) -> None:
+    """`rep embed`: fill the cache for the train and test molecules."""
+    names = list(INPUT_REGISTRY) if args.names == ["all"] else args.names
+    unknown = [n for n in names if not is_known_input(n)]
+    if unknown:
+        print(
+            f"Unknown representation(s): {unknown}. Available: {list(INPUT_REGISTRY)} or chemprop[/path], "
+            "unimol[/path], atom_jepa[/path] or monroe[/path]",
+            file=sys.stderr,
         )
-        console.print(f"[green]✓[/] {escape(f'{kind}[{alias}]')} -> {escape(str(Path(path).expanduser().resolve()))}", soft_wrap=True)
+        sys.exit(1)
+    _reject_supervised(names, "embed")
+    molecules = _molecules(args.data_dir)
+    console.print(f"Embedding {len(molecules)} train+test molecules")
+    for name in names:
+        try:
+            features = featurize(molecules, [name], args.cache_dir)
+        except Exception as exc:  # one failing representation should not stop the rest
+            print(f"[{name}] failed: {exc}", file=sys.stderr)
+            continue
+        bad = int((~np.isfinite(features)).any(axis=1).sum())
+        console.print(
+            f"[green]✓[/] {escape(name)}: {features.shape[1]} dims"
+            + (f", [yellow]{bad} molecules with non-finite values[/]" if bad else "")
+        )
 
-    if args.embed:
-        names = list(INPUT_REGISTRY) if args.embed == ["all"] else args.embed
-        unknown = [n for n in names if not is_known_input(n)]
-        if unknown:
-            print(f"Unknown representation(s): {unknown}. Available: {list(INPUT_REGISTRY)} or chemprop[/path], unimol[/path], atom_jepa[/path] or monroe[/path]", file=sys.stderr)
-            sys.exit(1)
-        _reject_supervised(names, "embed")
-        molecules = _molecules(args.data_dir)
-        console.print(f"Embedding {len(molecules)} train+test molecules")
-        for name in names:
-            try:
-                features = featurize(molecules, [name], args.cache_dir)
-            except Exception as exc:  # one failing representation should not stop the rest
-                print(f"[{name}] failed: {exc}", file=sys.stderr)
-                continue
-            bad = int((~np.isfinite(features)).any(axis=1).sum())
-            console.print(f"[green]✓[/] {escape(name)}: {features.shape[1]} dims" + (f", [yellow]{bad} molecules with non-finite values[/]" if bad else ""))
 
-    if args.evaluate:
-        _evaluate(args)
+def _stats(args: argparse.Namespace) -> None:
+    """`rep stats`: score the representations named."""
+    args.evaluate = args.names  # `_evaluate` reads the list off the namespace
+    _evaluate(args)
 
-    if args.check:
-        smiles = set(_molecules(args.data_dir)["SMILES"].to_list()) if (args.data_dir / train_file()).exists() else None
-        _check(args.cache_dir, smiles)
+
+def _run(argv: list[str] | None = None) -> None:
+    """Parse the arguments and do the requested work."""
+    parser = build_parser(Path(sys.argv[0]).name if sys.argv and sys.argv[0] else "rep")
+    args = parser.parse_args(argv)
+    standardization.set_mode(args.standardization)
+    if getattr(args, "val_split", 0.5) <= 0.0 or getattr(args, "val_split", 0.5) >= 1.0:
+        parser.error(f"--val-split must be in (0, 1), got {args.val_split}")
+    args.run(args)
 
 
 if __name__ == "__main__":

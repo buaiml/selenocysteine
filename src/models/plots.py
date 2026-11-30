@@ -1,4 +1,4 @@
-"""Diagnostic plots for `evaluate-models --plots`: PNG files and an in-terminal grid."""
+"""Diagnostic plots for `run --plots`: PNG files and an in-terminal grid."""
 
 import base64
 import csv
@@ -293,7 +293,7 @@ def usable_kinds(kinds: list[str], rows: list[dict]) -> list[str]:
 def rows_from_predictions(
     predictions: Path, blind: Path | None, data_dir: Path, val_split: float, butina_cutoff: float
 ) -> list[dict]:
-    """Rebuild plot rows from an `evaluate-models --predictions-out` CSV (and its `.blind.csv` sibling).
+    """Rebuild plot rows from a `run --predictions-out` CSV (and its `.blind.csv` sibling).
 
     Train labels are re-derived with load_data from the split and seed recorded in the CSV, so --val-split and
     --butina-cutoff must match the evaluation run. Without the blind file, rows get pred_blind=None and

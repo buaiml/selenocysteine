@@ -2,10 +2,8 @@
 """CYP-specific pharmacophore features: heme-coordination motifs, isoform
 preference descriptors, and mechanism-based inactivation alerts.
 
-The motif table below is the single source of truth. `src/data_tools/motif_report.py`
-generates `reports/pharmacophore_features.md` from it, so the generated report and
-the computed features cannot drift, and a motif without a literature `source`
-raises rather than emitting a blank cell.
+The motif table below is the single source of truth: every motif carries its
+literature `source`, and one without raises rather than being computed silently.
 
 Every SMARTS here was checked against named compounds before being committed;
 see `tests/test_cyp_pharmacophore.py`. Sources are cited inline.

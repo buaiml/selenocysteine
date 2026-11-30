@@ -1193,7 +1193,7 @@ def _write_markdown(
 
     Independent of terminal width, unlike the Rich console tables.
     """
-    lines = ["# evaluate-models results", "", f"`{header}`", ""]
+    lines = ["# run results", "", f"`{header}`", ""]
     reverse = not _LOWER_IS_BETTER[sort_by]
     for title, results in sections:
         by_target: dict[str, list[tuple[str, str, dict[str, float]]]] = {}
@@ -1259,8 +1259,8 @@ def _print_correlations(target: str, preds: dict[tuple[str, str], dict[int, floa
 
 
 def main() -> None:
-    """Entry point for the evaluate-models CLI."""
-    parser = argparse.ArgumentParser(description="Evaluate CYP models on a train/val split.")
+    """Entry point for the `run` CLI."""
+    parser = argparse.ArgumentParser(prog="run", description="Train and score models on a train/val split.")
     parser.add_argument("--data-dir", type=Path, default=DATA_DIR, help="Directory containing data CSVs")
     parser.add_argument("--val-split", type=float, default=0.2, help="Validation fraction")
     parser.add_argument(
@@ -1474,7 +1474,7 @@ def main() -> None:
     parser.add_argument("--plots-dir", type=Path, default=None, help="Directory for --plots output (default: plots/ in the run folder)")
     args = parser.parse_args()
     standardization.set_mode(args.standardization)
-    with clean_interrupt("evaluate-models"), run_log("eval", changed_flags(args, parser, skip=_UNNAMED_FLAGS)) as log:
+    with clean_interrupt("run"), run_log("eval", changed_flags(args, parser, skip=_UNNAMED_FLAGS)) as log:
         # Everything this run writes lands in its own folder unless a flag names somewhere else.
         args.predictions_out = _resolve_out(args.predictions_out, log.dir, "predictions.csv")
         args.folds_out = _resolve_out(args.folds_out, log.dir, "folds.csv")

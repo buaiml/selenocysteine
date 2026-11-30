@@ -53,11 +53,12 @@ def test_list_runs_filters(tmp_path, capsys):
     for kind in ("train", "eval", "train"):
         with run_log(kind, {}, runs_dir=tmp_path):
             pass
-    main(["--dir", str(tmp_path), "--train-model"])
+    main(["list", "--dir", str(tmp_path), "--train"])
     out = capsys.readouterr().out
     assert "train" in out and "eval" not in out and "2 runs" in out
-    main(["--dir", str(tmp_path), "--eval"])
+    main(["list", "--dir", str(tmp_path), "--eval"])
     assert "1 run in" in capsys.readouterr().out
+    main([])  # a bare `logs` lists
 
 
 
