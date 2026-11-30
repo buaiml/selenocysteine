@@ -57,7 +57,7 @@ one place (currently `src/data_tools/dataset_defs/train.py`).
 Switching challenge is a new scored dataset module plus `CHALLENGE_DATASET` naming it:
 
 ```bash
-CHALLENGE_DATASET=pxr_train evaluate-models --input morgan
+CHALLENGE_DATASET=pxr_train run --input morgan
 ```
 
 Unset, the single dataset declaring `scored=True` is used; declaring two without setting the variable is
@@ -68,4 +68,4 @@ Auxiliary heads follow the same machinery: `pubchem_aid1851` yields per-isoform 
 (IC50 only by default, so `{gene}_pIC50_{source}`).
 
 Identity keys and the standardization applied before featurization are in
-[EVALUATE_MODELS.md](EVALUATE_MODELS.md#structural-identity), since every CLI that featurizes shares them.
+[RUN.md](RUN.md#structural-identity), since every CLI that featurizes shares them.

@@ -4,10 +4,10 @@
 
 ## Representations
 
-`evaluate-models` takes `--input` with one or more of the names below; several names are hstacked into one
+`run` takes `--input` with one or more of the names below; several names are hstacked into one
 feature matrix. A few inputs take options in brackets — `nn_features[space=rdkit,k=10]` and the weights
 specs `chemprop[ALIAS]`, `unimol[/path/model_0.pth]` — and models take their hyperparameters the same way
-(`xgboost[max_depth=8]`); see [EVALUATE_MODELS.md](EVALUATE_MODELS.md#hyperparameters). Features are cached per representation in `<FEATURE_FOLDER>/{name}.npy`, keyed on the
+(`xgboost[max_depth=8]`); see [RUN.md](RUN.md#hyperparameters). Features are cached per representation in `<FEATURE_FOLDER>/{name}.npy`, keyed on the
 standardized SMILES, so each molecule is featurized once across every split and seed. To add one, subclass
 `Representation` in `src/representations/` and append it to `INPUT_REGISTRY` in `src/data_tools/inputs.py`.
 
@@ -36,8 +36,8 @@ standardized SMILES, so each molecule is featurized once across every split and 
 | `nn_features` | `NeighbourLabelFeatures` | 3 x scored targets | **Label-based**: similarity-weighted neighbour residual against a base model's out-of-fold prediction, its weighted dispersion, and a support count. Rebuilt per fold from the labels outside it, never cached per molecule, and never part of `--input all`. Options: `nn_features[space=rdkit,k=10,power=2,identity=block]`. Ported from Jackson Burns' entry, see Acknowledgements |
 
 
-An unparsable SMILES gives an all-NaN row; `evaluate-models` zeroes non-finite feature values (a molecule
-is then dropped only for a missing label), while `representations --evaluate` drops non-finite rows.
+An unparsable SMILES gives an all-NaN row; `run` zeroes non-finite feature values (a molecule
+is then dropped only for a missing label), while `rep stats` drops non-finite rows.
 
 ### xTB blocks
 
@@ -105,9 +105,20 @@ logP and size, which the base model already consumes, so neighbours that look cl
 nothing it did not have. A space scoring near zero can be ruled out; a space scoring well still has to be
 ablated.
 
-## Evaluating an embedding
+## The `rep` CLI: list, embed, stats
 
-`representations --evaluate <name>... | all` scores embeddings on a train/val
+The feature cache has its own three commands:
+
+```bash
+rep list                      # what is cached, how complete, and which weights an embedding came from
+rep embed chemeleon morgan    # fill the cache for the train and test molecules (or `all`)
+rep stats all                 # score the embeddings
+```
+
+`rep embed` computes only molecules that are missing, so re-running after new data is cheap, and one
+representation that fails does not stop the rest. On SCC, `scripts/rep.qsub` forwards every argument.
+
+`rep stats <name>... | all` scores embeddings on a train/val
 split (`--split` default `scaffold`, plus `--val-split`, `--seed`,
 `--butina-cutoff`, `--targets`, `--max-samples`) using the feature cache. It prints
 two tables; label metrics are averaged over the targets that have data.
@@ -151,7 +162,7 @@ and either is enough:
 3. Only when neither the weights nor any embedding from them exists does the input error.
 
 A cached embedding covers the molecules that were embedded into it, so a run asking for molecules outside
-it needs the weights back: `the weights are needed to embed the rest`. `representations --check` shows
+it needs the weights back: `the weights are needed to embed the rest`. `rep list` shows
 what is cached and how complete each one is.
 
 ## Models
@@ -160,9 +171,9 @@ what is cached and how complete each one is.
 Registered models accept precomputed feature matrices through `fit(X, y)` and
 `predict(X)`. Each takes hyperparameters inline — `--models xgboost[max_depth=8,learning_rate=0.03]`,
 or `xgboost(max_depth=8)` if the shell is quoted — and the per-model arguments are tabled below; the
-syntax and its rules are in [EVALUATE_MODELS.md](EVALUATE_MODELS.md#hyperparameters). The evaluator applies `models.utils.drop_nan_rows` before fitting
+syntax and its rules are in [RUN.md](RUN.md#hyperparameters). The evaluator applies `models.utils.drop_nan_rows` before fitting
 and scoring. The three ensemble wrappers do not add filtering, feature generation,
-scaling or PCA. Select models with `evaluate-models --models <name> ...`.
+scaling or PCA. Select models with `run --models <name> ...`.
 
 | Name | Estimator | Default settings |
 |---|---|---|

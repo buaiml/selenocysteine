@@ -2,15 +2,17 @@
 
 *Draft.*
 
-`foundation-model` (short: `fm`) gathers everything about the foundation models in one place: what weights
+`fm` (short: `fm`) gathers everything about the foundation models in one place: what weights
 are on disk, what is embedded, what has been fine-tuned, and how to train more.
 
-## Inventory and embedding
+## Listing, aliasing, embedding
 
 ```bash
-fm avail                                   # every model: pretrained weights on disk (size), train+test embedding coverage, fine-tunes (count, size)
-fm finetunes                               # fine-tuned weights on this machine: alias, size, train+test embedding coverage, path
-fm finetunes --models unimol chemeleon     # only these models' fine-tunes
+fm list                                    # every model: pretrained weights on disk (size), train+test embedding coverage, fine-tunes
+fm training-runs                           # every training run: model, data, parameters, alias, status, weights path
+fm training-runs --models unimol chemeleon # only these models' runs
+fm training-runs --paths -n 10             # the newest 10, weights paths always shown
+fm alias results/unimol/best/model_0.pth run7   # name a weights path, usable as unimol[run7]
 fm embed                                   # embed train+test with every pretrained encoder and every fine-tune
 fm embed --model unimol                    # Uni-Mol's pretrained encoder and every Uni-Mol fine-tune
 fm embed --model unimol --only pretrained  # just the pretrained encoder (--only finetuned: just the fine-tunes)
@@ -23,14 +25,15 @@ The models are `chemprop` (no pretrained weights), `chemeleon`, `unimol`, `atom_
 (`results/runs/<id>__train__model=<model>_.../`) and in the older per-model homes (`results/chemprop/`,
 `results/unimol/`, ...). Each gets an alias saved in `foundation-path-alias.csv`, usable as `chemprop[ALIAS]`,
 `unimol[ALIAS]` or `atom_jepa[ALIAS]` wherever an input is accepted. When the terminal is too narrow for the weights
-path, `fm finetunes` leaves it out and the alias stands in for it (`--paths` always shows it, `--no-paths` never does).
+path, `fm training-runs` leaves it out and the alias stands in for it (`--paths` always shows it). A path that never
+got an alias takes one with `fm alias PATH NAME`.
 `fm embed --dataset` takes dataset names, aliases or CSV paths (default: the challenge train and test sets) and only
-computes molecules that are not cached yet. On SCC, `scripts/foundation_representations.qsub` runs `fm embed` with
-any arguments you pass it.
+computes molecules that are not cached yet. On SCC, `scripts/fm.qsub` forwards every argument to `fm`, so one script
+covers `train` and `embed` alike.
 
 ## Training
 
-`foundation-model train` (or `fm train`) trains any supported model on exactly the datasets you list.
+`fm train` trains any supported model on exactly the datasets you list.
 Pick the model with `--model`:
 
 | `--model` | What it trains |
@@ -120,7 +123,7 @@ is reported against. `blind_histogram` instead makes the held-out slices match t
 blind set's nearest-neighbour similarity distribution — 75% novel scaffolds rather
 than 100% — which is **not** comparable to the pinned numbers. It is a diagnostic for how much the
 pinned split understates performance, not a reporting axis. Its effect here has not been measured:
-the shift it causes was measured with `evaluate-models` on feature models, and nothing says a
+the shift it causes was measured with `run` on feature models, and nothing says a
 fine-tuned encoder moves by the same amount.
 
 Chemprop-based models pass unknown flags (`--batch-size`, `--accelerator`,
@@ -130,5 +133,5 @@ every stage: it is computed per molecule, cached in `data/features/`, and passed
 chemprop as `--descriptors-path` (non-finite values become 0 with a warning; chemprop
 scales them by default, `--no-descriptor-scaling` turns that off). To train on a ready table
 instead, `--data-path <table.csv> --target-columns <heads>`.
-On SCC, `scripts/train_model.qsub` forwards its arguments to `foundation-model train`. To add a
+On SCC, `scripts/fm.qsub` forwards its arguments to `fm train`. To add a
 model, write a `Backend` in `src/models/training/` and register it in `BACKENDS`.

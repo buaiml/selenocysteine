@@ -6,18 +6,18 @@ Once submissions are live, the challenge's leaderboard is itself data: who score
 method report each entrant links — how. Two commands snapshot it and pull everything it points at.
 
 ```bash
-download-leaderboard            # save a snapshot of each leaderboard in the challenge Space
-download-leaderboard --list     # which leaderboards the Space has
-download-leaderboard --all      # every leaderboard
-download-leaderboard --select final
-leaderboard-lit --fetch         # snapshot, then download every linked report and repo
-leaderboard-lit --list          # what has been pulled
-leaderboard-lit --open-code     # open the cloned submissions
+leaderboard download            # save a snapshot of each leaderboard in the challenge Space
+leaderboard download --list     # which leaderboards the Space has
+leaderboard download --all      # every leaderboard
+leaderboard download --select final
+leaderboard scrape --fetch         # snapshot, then download every linked report and repo
+leaderboard scrape --list          # what has been pulled
+leaderboard scrape --open-code     # open the cloned submissions
 ```
 
 The Space comes from `CHALLENGE_URL` in `.env` (default `openadmet/cyp-challenge`), or `--url`.
 
-`leaderboard-lit` reads the latest snapshot of each leaderboard from `download-leaderboard` (or `--fetch`es new ones)
+`leaderboard scrape` reads the latest snapshot of each leaderboard from `leaderboard download` (or `--fetch`es new ones)
 and downloads every `Model Report Link` into `results/leaderboard_lit/<space>/<user>/<target>/`. Git repositories
 (GitHub, gists, Hugging Face, tangled, GitLab, Codeberg, Bitbucket, and any other URL that answers `git ls-remote`)
 are shallow-cloned at the linked commit or branch, with files over `--max-mb` (default 5) and Git LFS files never

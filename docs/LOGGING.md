@@ -2,7 +2,7 @@
 
 *Draft.* Every run is recoverable: its command, its commit, its output and everything it wrote.
 
-`fm train` (one run per seed/config of a sweep) and `evaluate-models` give every run its own folder,
+`fm train` (one run per seed/config of a sweep) and `run` give every run its own folder,
 `results/runs/<id>__<train|eval>__<flags>/`, and write everything the run produces into it. The id counts up, and the
 folder name lists the flags that differ from their default (`key=value`, `+` between list items; output paths are left
 out). `run.log` holds the output while still printing it, starting with the full command and git commit and ending with
@@ -26,13 +26,15 @@ on the fit rows is extra inference and the file grows with models x inputs x tar
 
 Flags that write a file take an optional path: bare (`--predictions-out`) writes the default name in the run folder,
 and with a path it writes there instead. `fm train` puts its checkpoints and metrics in the run folder too, unless
-`--output-dir` names somewhere else. Logs from before run folders existed are flat `.log` files; `list-runs` still
-reads them, and `list-runs --migrate` moves them into folders.
+`--output-dir` names somewhere else. Logs from before run folders existed are flat `.log` files; `logs list` still
+reads them, and `logs list --migrate` moves them into folders.
 
 ```bash
-list-runs                     # the most recent runs
-list-runs RUN_ID              # one run: its command, flags, status and files
-list-runs --eval -n 20        # only evaluate-models runs
-list-runs --train-model       # only fm train runs
-list-runs --migrate           # move pre-run-folder .log files into folders
+logs                          # the most recent runs (a bare `logs` lists)
+logs list -n 20               # the newest 20
+logs show RUN_ID              # one run: its command, commit, status and the end of its output
+logs show RUN_ID --tail 100   # more of its output
+logs list --eval              # only `run` runs
+logs list --train             # only `fm train` runs
+logs list --migrate           # move pre-run-folder .log files into folders
 ```
