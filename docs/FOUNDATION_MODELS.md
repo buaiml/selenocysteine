@@ -69,9 +69,18 @@ the loss.
 
 ### What "the challenge data is still loaded" means
 
-The scored dataset's table is read on every run (`merge_stage` always merges it in), because it is what
-supplies the molecule rows, the pinned `train`/`val` split column, and the scored label columns the run is
-graded against. Loading is not training. Which labels enter the loss is decided separately, by whether
+The scored dataset's table is read on every run (`merge_stage` always merges it in), with its label
+columns, because those columns are load-bearing twice over before any training happens:
+
+- **They decide the split.** `assign_splits` holds out only molecules carrying at least one scored label;
+  every auxiliary-only molecule is forced to `train`. Drop the scored columns and there is no pinned
+  `val` to hold out, and no way to reproduce the split every recorded result is reported against.
+- **They are the grade.** The val split is scored against them at the end of the run.
+
+The merge itself is a union, not a filter: in-house sources join on `Molecule_Name` and external ones on
+the InChIKey connectivity block, both with a full join, so an auxiliary molecule the challenge has never
+seen keeps its row (and is forced to `train`). Rows whose skeleton is in the blind set are dropped
+outright. Loading is not training. Which labels enter the loss is decided separately, by whether
 `challenge` is in the config:
 
 | `--datasets` | Heads built and trained | Where the gradient comes from | How the scored targets are graded |
