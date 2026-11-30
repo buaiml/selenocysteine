@@ -39,5 +39,3 @@ plot-results predictions.csv --plots heldout-skew
 Plot kinds live in `src/models/plots.py`: add the drawing function and its name to `PLOT_KINDS`, and both
 `evaluate-models --plots` and `plot-results` pick it up. `usable_kinds` decides which kinds a given CSV
 has the columns for.
-
-*Open to suggestions for more plots — prediction/residual correlation across runs is the next one.*
