@@ -134,10 +134,23 @@ standardized with train statistics first, and the pairwise metrics subsample to
 `--max-samples` molecules.
 
 
-Embeddings outlive the checkpoint that made them: a cache stem works as an input name on its own, so
-`--input chemprop_uaisociety_..._best_pt_1365481_1792620908` reuses those rows with the weights gone.
-`representations --check` lists every stem, with the alias of the weights it came from. Molecules outside
-such a cache cannot be embedded, so a run that needs new ones asks for the weights back.
+An input always names the model: `chemeleon[weights.pt]`, `chemprop[ALIAS]`, `unimol[/path/model_0.pth]`,
+`atom_jepa[/path/encoder.pt]`, `monroe[/path/checkpoint]`. A bare cache stem is not an input name and is
+refused — the wrapper is what decides how those rows are read.
+
+Within that wrapper, the weights and the cached embedding are two independent ways to satisfy the request,
+and either is enough:
+
+1. The spec resolves to an exact cache stem ending in the weights' size and mtime, so retraining to the
+   same path re-embeds rather than reusing stale rows.
+2. If the weights are gone, the embedding made from that path is used instead — `weights missing; using
+   the cached embedding <stem>`. Ambiguity is the only failure here: several embeddings from one path
+   cannot be told apart without the weights, and the error says to put them back to pick.
+3. Only when neither the weights nor any embedding from them exists does the input error.
+
+A cached embedding covers the molecules that were embedded into it, so a run asking for molecules outside
+it needs the weights back: `the weights are needed to embed the rest`. `representations --check` shows
+what is cached and how complete each one is.
 
 ## Models
 
