@@ -61,13 +61,24 @@ def _aliases_by_stem(stems: list[str]) -> dict[str, str]:
     return found
 
 
+def _finetune_specs() -> dict[str, str]:
+    """Map each discoverable fine-tune alias to the `--input` spec that featurizes with it."""
+    from selenocysteine.models.foundation_model import CATALOG, discover  # local: foundation_model imports this module
+
+    return {f.alias: f"{CATALOG[f.model].kind}[{f.alias}]" for f in discover() if f.alias and CATALOG[f.model].kind}
+
+
 def _check(cache_dir: Path, smiles: set[str] | None) -> None:
-    """Print one row per cached representation, plus registered ones that have no cache yet."""
+    """Print one row per cached representation, plus registered inputs and fine-tunes that have no cache yet."""
     npys = sorted(cache_dir.glob("*.npy")) if cache_dir.exists() else []
     aliases = _aliases_by_stem([npy.stem for npy in npys])
+    # A fine-tune with nothing cached has no stem to match, so it would otherwise vanish from the table entirely:
+    # list it too, at 0 molecules, so `se rep embed` has something to name.
+    uncached_aliases = [a for a in sorted(load_aliases()) if a not in set(aliases.values())]
+    show_alias = bool(aliases) or bool(uncached_aliases)
     table = Table(box=box.SIMPLE_HEAD, header_style="bold cyan", pad_edge=False)
     table.add_column("Representation", style="bold", overflow="fold")
-    if aliases:
+    if show_alias:
         table.add_column("Alias", overflow="fold")
     table.add_column("Molecules", justify="right")
     table.add_column("Dim", justify="right")
@@ -78,7 +89,7 @@ def _check(cache_dir: Path, smiles: set[str] | None) -> None:
 
     cached: set[str] = set()
     def _alias_cell(stem: str) -> list[str]:
-        return [escape(aliases.get(stem, ""))] if aliases else []
+        return [escape(aliases.get(stem, ""))] if show_alias else []
 
     for npy in npys:
         idx = npy.with_suffix(".idx")
@@ -103,9 +114,16 @@ def _check(cache_dir: Path, smiles: set[str] | None) -> None:
             row.append(f"[{colour}]{have}/{len(smiles)}[/]")
         table.add_row(*row)
 
+    blank_cover = [f"[red]0/{len(smiles)}[/]"] if smiles is not None else []
     for name in INPUT_REGISTRY:
         if name not in cached:
-            table.add_row(f"[dim]{name}[/]", *([""] if aliases else []), "[dim]not cached[/]", "", "", "", *([""] if smiles is not None else []))
+            table.add_row(f"[dim]{name}[/]", *([""] if show_alias else []), "[dim]not cached[/]", "", "", "", *blank_cover)
+    specs = _finetune_specs() if uncached_aliases else {}
+    for alias in uncached_aliases:
+        # The spec is what `--input` wants; without a discoverable run (weights on another machine) there is
+        # nothing to print there, and the Alias column already carries the name.
+        label = escape(specs[alias]) if alias in specs else "-"
+        table.add_row(f"[dim]{label}[/]", *([escape(alias)] if show_alias else []), "[dim]not cached[/]", "", "", "", *blank_cover)
     console.print(f"[dim]cache dir:[/] {cache_dir}  [dim]Covers = cached molecules out of {len(smiles)} train+test[/]" if smiles is not None else f"[dim]cache dir:[/] {cache_dir}")
     console.print(table)
 
