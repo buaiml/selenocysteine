@@ -21,8 +21,8 @@ python -c "import torch; print('torch', torch.__version__, 'cuda', torch.version
 #   se data fetch all
 # Resolve the data folder the same way `se` does (.env in this dir, env vars win, default data/).
 DATA_DIR=$(python -c "from selenocysteine.data_tools.paths import DATA_DIR; print(DATA_DIR)")
-if [ ! -f "$DATA_DIR/train.csv" ] || [ ! -d "$DATA_DIR/metabolism" ]; then
-    echo "Missing $DATA_DIR/ (cwd $PWD). Run \`se data fetch all\` first." >&2
+if [ ! -f "$DATA_DIR/train.csv" ]; then
+    echo "Missing $DATA_DIR/train.csv (cwd $PWD). Run \`se data fetch all\` first." >&2
     exit 1
 fi
 
