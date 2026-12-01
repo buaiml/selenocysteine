@@ -18,7 +18,7 @@ import torch
 from selenocysteine.data_tools.merge_datasets import parse_dataset_specs
 from selenocysteine.models.training.base import Backend
 from selenocysteine.representations.unimol import MODEL_SIZE
-from selenocysteine.models.training.common import prepare_joint_split, write_val_outputs
+from selenocysteine.models.training.common import prepare_joint_split, resolve_init, write_val_outputs
 from selenocysteine.data_tools.paths import RESULTS_DIR
 
 
@@ -82,6 +82,10 @@ class UnimolBackend(Backend):
         print(f"Learning rate: {args.learning_rate}")
         print(f"Seed: {args.seed}")
         print(f"Device: {'CUDA' if use_cuda else 'CPU'}")
+        # --init resumes from a finished run directory (Uni-Mol saves a whole folder, not one file).
+        start_from = resolve_init(args, args.parser, directory=True)
+        if start_from is not None:
+            print(f"Starting from: {start_from}")
 
         trainer = MolTrain(
             task="multilabel_regression",  # NaN-masked loss
@@ -98,6 +102,7 @@ class UnimolBackend(Backend):
             split_seed=args.seed,
             seed=args.seed,
             metrics="none",
+            load_model_dir=start_from,
         )
         # No official validation rows are passed to the trainer.
         trainer.fit(train_df[["SMILES", *target_columns]])

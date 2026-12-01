@@ -16,6 +16,7 @@ from sklearn.metrics import mean_squared_error
 from selenocysteine.data_tools import reconstruction, standardization
 from selenocysteine.data_tools.inputs import is_known_input
 from selenocysteine.data_tools.merge_datasets import merge, scored_source, unlabelled_datasets
+from selenocysteine.representations.foundation_alias import load_aliases, resolve_alias
 from selenocysteine.data_tools.overlap import add_keys
 from selenocysteine.data_tools.paths import DATA_DIR
 
@@ -55,6 +56,14 @@ def add_common_arguments(parser: argparse.ArgumentParser) -> None:
         nargs="+",
         default=None,
         help="Heads to train on (default: every head of the selected datasets). Missing labels are masked in the loss.",
+    )
+    parser.add_argument(
+        "--init",
+        default=None,
+        metavar="PATH",
+        help="Weights to start from instead of the backend's own default: a path, or an alias from "
+        "`se fm alias`. Takes a chemprop checkpoint (--model chemprop/chemeleon), an Atom-JEPA "
+        "encoder.pt, or a finished Uni-Mol run directory, so a run can continue another one.",
     )
     parser.add_argument(
         "--unlabelled-datasets",
@@ -133,6 +142,28 @@ def merge_stage(specs: dict[str, list[str] | None], args: argparse.Namespace):
         heads = [*heads, *rebuilt]
         tasks = {**tasks, **{head: "regression" for head in rebuilt}}
     return table, heads, scored, tasks
+
+
+def resolve_init(args: argparse.Namespace, parser: argparse.ArgumentParser, directory: bool = False) -> str | None:
+    """The weights `--init` names, with aliases resolved and existence checked; None when unset.
+
+    `directory` is for a backend that resumes from a run folder (Uni-Mol) rather than a single file.
+    """
+    value = getattr(args, "init", None)
+    if value is None:
+        return None
+    path = Path(resolve_alias(value)).expanduser()
+    if not path.exists():
+        known = sorted(load_aliases())
+        parser.error(
+            f"--init {value!r} is neither an existing path nor a known alias"
+            + (f" ({', '.join(known)})" if known else " (no aliases are recorded yet; see `se fm alias`)")
+        )
+    if directory and not path.is_dir():
+        parser.error(f"--init {path} must be a run directory for this backend, not a file")
+    if not directory and not path.is_file():
+        parser.error(f"--init {path} must be a weights file for this backend, not a directory")
+    return str(path)
 
 
 def reconstruction_heads(heads: list[str], args: argparse.Namespace) -> list[str]:

@@ -100,6 +100,30 @@ Other flags: `--learning-rate` (swept like seeds), `--head-lr-mult`, `--batch-si
 (conformer generation). Each run writes `encoder.pt` (an `atom_jepa[...]` / `atom_jepa_bio[...]` input)
 and `head.pt` under `<config>/lr_<lr>_seed_<N>/`.
 
+### Starting from existing weights
+
+`--init PATH` starts a run from weights already on disk instead of the backend's own default, so a run
+can continue another one rather than beginning again:
+
+```bash
+se fm train --model chemeleon --datasets challenge single_conc --epochs 60   # run A
+se fm alias results/runs/0007__train__.../model_0/best.pt runA
+se fm train --model chemeleon --datasets challenge --init runA --epochs 20   # continue A on the scored heads
+```
+
+It takes a path or an alias recorded with `se fm alias`, and what it points at depends on the backend:
+a chemprop checkpoint for `--model chemprop`/`chemeleon`, an `encoder.pt` for `--model atom_jepa`/
+`atom_jepa_bio`, and a finished run **directory** for `--model unimol` (Uni-Mol saves a folder, not a
+single file). A path that is neither an existing file nor a known alias is an error naming the aliases
+that do exist, and the wrong kind of path for the backend is an error too, rather than a confusing
+failure inside the trainer.
+
+For chemprop-based models `--init` replaces what `--from-foundation` would supply — the CheMeleon
+weights for `--model chemeleon`, nothing for `--model chemprop` — and passing both is an error. It is
+the one-stage equivalent of `--stage`/`--pretrain`: those chain stages inside a single invocation and
+hand the previous stage's encoder to the next, while `--init` picks up weights from a run that has
+already finished, possibly on another machine.
+
 ### Reconstruction heads, and training on unlabelled molecules
 
 A representation is normally an input: `--input mordred` hands it to chemprop as `--descriptors-path`.
