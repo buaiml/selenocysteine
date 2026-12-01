@@ -110,6 +110,39 @@ def _load(source: Source, data_dir: Path, targets: list[str] | None) -> tuple[pl
     return out, names
 
 
+def unlabelled_datasets() -> list[str]:
+    """Names of the datasets that declare no training source: molecules, no labels.
+
+    These are what `--unlabelled-datasets` selects. They carry no head of their own and are useful only
+    alongside reconstruction heads (`--reconstruct-rep`), which every molecule can supply a target for.
+    """
+    return [name for name, spec in registry().items() if not spec.sources]
+
+
+def _unlabelled_molecules(names: list[str], data_dir: Path) -> pl.DataFrame:
+    """Read the SMILES of label-free datasets into one deduplicated frame."""
+    specs = registry()
+    frames = []
+    for name in names:
+        if name not in specs:
+            raise ValueError(f"unknown dataset {name!r}; choose from {sorted(specs)}")
+        spec = specs[name]
+        if spec.sources:
+            raise ValueError(
+                f"dataset {name!r} has labels (sources {sorted(spec.sources)}); list it in --datasets, "
+                "not --unlabelled-datasets"
+            )
+        path = data_dir / spec.primary
+        if not path.exists():
+            raise FileNotFoundError(f"{path} missing (fetch it with `se data fetch {name}`)")
+        frame = pl.read_csv(path, infer_schema_length=None)
+        if spec.smiles_column not in frame.columns:
+            raise ValueError(f"{path} has no {spec.smiles_column!r} column")
+        frames.append(frame.select(pl.col(spec.smiles_column).alias("SMILES")))
+        print(f"  {name}: {len(frames[-1])} molecules, no labels", file=sys.stderr)
+    return pl.concat(frames).filter(pl.col("SMILES").is_not_null()).unique(maintain_order=True)
+
+
 def merge(
     datasets: dict[str, list[str] | None],
     data_dir: Path = DATA_DIR,
@@ -118,10 +151,15 @@ def merge(
     split_seed: int = 0,
     val_fraction: float = 0.1,
     test_fraction: float = 0.1,
+    unlabelled: list[str] | None = None,
 ) -> tuple[pl.DataFrame, list[str], list[str], dict[str, str]]:
     """Return (table with SMILES + heads + split, head names, scored head names, task per head).
 
     The task is "regression" or "classification" (0/1 labels).
+
+    `unlabelled` names label-free datasets (see `unlabelled_datasets()`) whose molecules join the table
+    with every head null and `split='train'`. They train nothing on their own: they exist for
+    reconstruction heads, which are computed from the SMILES after this returns.
     """
     heads: list[str] = []
     scored: list[str] = []
@@ -212,7 +250,20 @@ def merge(
             table = table.filter(~pl.col(_KEY).is_in(test_keys))
 
     table = table.filter(pl.col("SMILES").is_not_null())
-    return table.select(["SMILES"] + heads + ["split"]), heads, scored, tasks
+    table = table.select(["SMILES"] + heads + ["split"])
+
+    if unlabelled:
+        # After the blind-set filter above, on purpose: these molecules are usually the blind set, and
+        # that filter drops exactly the skeletons we are about to add. They arrive with no label, so no
+        # scored head can learn from them and nothing leaks; only a reconstruction head can use them.
+        molecules = _unlabelled_molecules(unlabelled, data_dir).filter(~pl.col("SMILES").is_in(table["SMILES"]))
+        molecules = molecules.with_columns(
+            [pl.lit(None, dtype=table.schema[h]).alias(h) for h in heads] + [pl.lit("train").alias("split")]
+        )
+        print(f"  {len(molecules)} unlabelled molecule(s) added to the train split", file=sys.stderr)
+        table = pl.concat([table, molecules.select(table.columns)])
+
+    return table, heads, scored, tasks
 
 
 def describe() -> str:
@@ -221,4 +272,11 @@ def describe() -> str:
     lines.append("")
     lines.append("Restrict a dataset to targets with NAME:TARGET,TARGET  e.g. bindingdb:CYP2D6,CYP1A2")
     lines.append("Heads are named {target}-{source}, e.g. CYP2D6-BindingDB, CYP3A4-TDI.")
+    label_free = unlabelled_datasets()
+    if label_free:
+        lines.append("")
+        lines.append(
+            f"Molecules without labels, for --unlabelled-datasets (needs --reconstruct-rep): "
+            f"{', '.join(label_free)}"
+        )
     return "\n".join(lines)

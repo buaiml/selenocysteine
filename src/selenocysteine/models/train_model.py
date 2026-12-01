@@ -28,7 +28,7 @@ from selenocysteine.data_tools import standardization
 from selenocysteine.data_tools.merge_datasets import describe
 from selenocysteine.models.run_log import changed_flags, clean_interrupt, run_log
 from selenocysteine.models.training import BACKENDS
-from selenocysteine.models.training.common import add_common_arguments, slug
+from selenocysteine.models.training.common import add_common_arguments, slug, validate_reconstruction
 
 _SWEPT = {"parser", "model", "seed", "seeds", "n_seeds", "datasets", "learning_rate"}  # set per run, not per command
 # Output paths say where a run's files went, not what it trained, so they stay out of the run folder's name.
@@ -119,6 +119,7 @@ def _train(argv: list[str] | None, model: str | None, prog: str) -> None:
                 run.output_dir = log.dir
             elif len(runs) > 1:
                 run.output_dir = args.output_dir / run.run_label / f"seed{seed}"
+            validate_reconstruction(run, parser, supported=backend.supports_reconstruction)
             backend.validate(run, parser)
             print(f"\n##### run {index}/{len(runs)}: {run.run_label}{f' lr {lr}' if lr is not None else ''}{f' {variant}' if variant else ''} seed {seed}", file=sys.stderr)
             code = log.code = backend.run(run, extra)

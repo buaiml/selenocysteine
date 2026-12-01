@@ -59,7 +59,13 @@ from selenocysteine.data_tools.inputs import featurize, is_known_input
 from selenocysteine.data_tools.merge_datasets import parse_dataset_specs
 from selenocysteine.models.training.base import Backend
 from selenocysteine.data_tools.paths import RESULTS_DIR
-from selenocysteine.models.training.common import merge_stage, slug
+from selenocysteine.data_tools import reconstruction
+from selenocysteine.models.training.common import (
+    merge_stage,
+    reconstruction_heads,
+    slug,
+    validate_reconstruction,
+)
 
 
 def build_command(
@@ -156,6 +162,7 @@ class ChempropBackend(Backend):
     """`foundation` is the checkpoint the first stage starts from (None: from scratch)."""
 
     passthrough = True
+    supports_reconstruction = True  # chemprop takes --task-weights
 
     def __init__(self, name: str, foundation: str | None = None) -> None:
         super().__init__(name)
@@ -250,6 +257,14 @@ class ChempropBackend(Backend):
         unknown_inputs = [n for n in args.input or [] if not is_known_input(n)]
         if unknown_inputs:
             parser.error(f"unknown --input name(s): {unknown_inputs}")
+        if args.reconstruct_rep and args.data_path is not None:
+            parser.error("--reconstruct-rep builds heads from the merged table; it has no meaning with --data-path")
+        overlap = set(args.reconstruct_rep or []) & set(args.input or [])
+        if overlap:
+            parser.error(
+                f"{sorted(overlap)} given to both --input and --reconstruct-rep: a representation is "
+                "either the model's input or its target, and handing it both makes the heads trivial"
+            )
         if stage_specs is not None:
             for dest in ["stage_epochs", "stage_loss", *STAGE_FLAGS]:
                 values = getattr(args, dest, None)
@@ -316,6 +331,17 @@ class ChempropBackend(Backend):
                 table = table.filter(pl.col("split") == "train")
                 extra = list(extra_args)
             table = table.filter(pl.any_horizontal([pl.col(h).is_not_null() for h in target_columns]))
+            rebuilt = [h for h in reconstruction_heads(heads, args) if h in target_columns]
+            if rebuilt and not any(a == "--task-weights" for a in extra):
+                # Down-weight the reconstruction heads so they shape the encoder without outvoting the
+                # labels; an explicit --task-weights from the caller wins.
+                weights = reconstruction.task_weights(target_columns, rebuilt, args.reconstruct_weight)
+                extra = ["--task-weights", *weights, *extra]
+                print(
+                    f"  {len(rebuilt)} reconstruction head(s) at weight {args.reconstruct_weight}, "
+                    f"{len(target_columns) - len(rebuilt)} label head(s) at 1.0",
+                    file=sys.stderr,
+                )
             extra = descriptor_flags(table, args.input, stage_dir) + extra
 
             kinds = {tasks[h] for h in target_columns}
