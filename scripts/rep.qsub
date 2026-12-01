@@ -20,8 +20,10 @@ python -c "import torch; print('torch', torch.__version__, 'cuda', torch.version
 # The cache is keyed by SMILES over train.csv + test.csv, so both must be present.
 # Data is gitignored; fetch it once on the cluster (skips files already present):
 #   se data fetch all
-if [ ! -f data/train.csv ] || [ ! -f data/test.csv ]; then
-    echo "Missing data/train.csv or data/test.csv. Run \`se data fetch all\` first." >&2
+# Resolve the data folder the same way `se` does (.env in this dir, env vars win, default data/).
+DATA_DIR=$(python -c "from selenocysteine.data_tools.paths import DATA_DIR; print(DATA_DIR)")
+if [ ! -f "$DATA_DIR/train.csv" ] || [ ! -f "$DATA_DIR/test.csv" ]; then
+    echo "Missing $DATA_DIR/train.csv or $DATA_DIR/test.csv (cwd $PWD). Run \`se data fetch all\` first." >&2
     exit 1
 fi
 
@@ -32,7 +34,7 @@ fi
 #   qsub scripts/rep.qsub embed all          # includes the slow xtb blocks; give it 48h
 #   qsub scripts/rep.qsub stats all
 if [ "$#" -eq 0 ]; then
-    echo "Pass an `se rep` subcommand, e.g. embed chemeleon monroe (or embed all)." >&2
+    echo "Pass an \`se rep\` subcommand, e.g. embed chemeleon monroe (or embed all)." >&2
     exit 1
 fi
 

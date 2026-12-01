@@ -19,8 +19,10 @@ python -c "import torch; print('torch', torch.__version__, 'cuda', torch.version
 
 # Data is gitignored; fetch it once on the cluster (skips files already present):
 #   se data fetch all
-if [ ! -f data/train.csv ] || [ ! -d data/metabolism ]; then
-    echo "Missing data/. Run \`se data fetch all\` first." >&2
+# Resolve the data folder the same way `se` does (.env in this dir, env vars win, default data/).
+DATA_DIR=$(python -c "from selenocysteine.data_tools.paths import DATA_DIR; print(DATA_DIR)")
+if [ ! -f "$DATA_DIR/train.csv" ] || [ ! -d "$DATA_DIR/metabolism" ]; then
+    echo "Missing $DATA_DIR/ (cwd $PWD). Run \`se data fetch all\` first." >&2
     exit 1
 fi
 
@@ -30,7 +32,7 @@ fi
 #        --datasets challenge --datasets challenge pubchem:CYP1A2
 #   qsub scripts/fm.qsub embed --model unimol --dataset tdc_hlm
 if [ "$#" -eq 0 ]; then
-    echo "Pass an `se fm` subcommand, e.g. train --model chemeleon --datasets challenge, or embed." >&2
+    echo "Pass an \`se fm\` subcommand, e.g. train --model chemeleon --datasets challenge, or embed." >&2
     exit 1
 fi
 
