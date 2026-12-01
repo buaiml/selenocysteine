@@ -687,7 +687,9 @@ def main(argv: list[str] | None = None) -> None:
         return
     with clean_interrupt(prog):
         args = build_parser(prog).parse_args(argv)
-        standardization.set_mode(args.standardization)
+        # `alias` only edits a CSV of paths, so it skips `_common` and never defines --standardization;
+        # fall back to the module default rather than crashing on the missing attribute.
+        standardization.set_mode(getattr(args, "standardization", standardization.DEFAULT_MODE))
         args.run(args)
 
 
