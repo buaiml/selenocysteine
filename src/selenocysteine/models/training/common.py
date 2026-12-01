@@ -13,8 +13,9 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import mean_squared_error
 
-from selenocysteine.data_tools import standardization
-from selenocysteine.data_tools.merge_datasets import merge, scored_source
+from selenocysteine.data_tools import reconstruction, standardization
+from selenocysteine.data_tools.inputs import is_known_input
+from selenocysteine.data_tools.merge_datasets import merge, scored_source, unlabelled_datasets
 from selenocysteine.data_tools.overlap import add_keys
 from selenocysteine.data_tools.paths import DATA_DIR
 
@@ -55,6 +56,37 @@ def add_common_arguments(parser: argparse.ArgumentParser) -> None:
         default=None,
         help="Heads to train on (default: every head of the selected datasets). Missing labels are masked in the loss.",
     )
+    parser.add_argument(
+        "--unlabelled-datasets",
+        nargs="+",
+        default=None,
+        metavar="NAME",
+        help="Label-free datasets whose molecules join the train split with every head null, e.g. `test` "
+        "(the blinded split). They train nothing by themselves, so this needs --reconstruct-rep: the "
+        "reconstruction heads are what they supply a target for. See --list-datasets.",
+    )
+    parser.add_argument(
+        "--reconstruct-rep",
+        nargs="+",
+        default=None,
+        metavar="NAME",
+        help="Registered representation(s) to predict as extra regression heads, instead of feeding in as "
+        "features. Columns are filtered to the finite non-constant ones, ranked by variance, cut to "
+        "--reconstruct-dims and z-scored. Computable without a label, so unlabelled molecules train them.",
+    )
+    parser.add_argument(
+        "--reconstruct-dims",
+        type=int,
+        default=48,
+        help="How many columns per reconstruction representation to keep, highest variance first "
+        "(default: 48; 0 keeps every usable column)",
+    )
+    parser.add_argument(
+        "--reconstruct-weight",
+        type=float,
+        default=0.2,
+        help="Task weight on each reconstruction head; label heads stay at 1.0 (default: 0.2)",
+    )
     parser.add_argument("--output-dir", type=Path, default=None, help="Directory for outputs (default: the run's own folder under results/runs/; with several runs and an explicit path, <output-dir>/<config>/seed<N>)")
     parser.add_argument("--epochs", type=int, default=50, help="Number of training epochs (default: 50)")
     parser.add_argument("--seed", type=int, default=42, help="Random seed, or the first seed with --n-seeds (default: 42)")
@@ -82,6 +114,7 @@ def merge_stage(specs: dict[str, list[str] | None], args: argparse.Namespace):
         data_dir=args.data_dir,
         split_strategy=args.split_strategy,
         split_seed=args.split_seed,
+        unlabelled=getattr(args, "unlabelled_datasets", None),
     )
     mode = getattr(args, "standardization", None)
     raw = table["SMILES"].to_list()
@@ -92,7 +125,42 @@ def merge_stage(specs: dict[str, list[str] | None], args: argparse.Namespace):
             f"  standardization={standardization.resolve(mode)}: {rewritten}/{len(raw)} SMILES rewritten",
             file=sys.stderr,
         )
+    reps = getattr(args, "reconstruct_rep", None)
+    if reps:
+        # After standardization: the cache is keyed on the SMILES string, so the targets are computed
+        # from exactly the SMILES the backend will featurize.
+        table, rebuilt = reconstruction.add_heads(table, reps, getattr(args, "reconstruct_dims", 48))
+        heads = [*heads, *rebuilt]
+        tasks = {**tasks, **{head: "regression" for head in rebuilt}}
     return table, heads, scored, tasks
+
+
+def reconstruction_heads(heads: list[str], args: argparse.Namespace) -> list[str]:
+    """The reconstruction heads among `heads`, in order: what --reconstruct-weight applies to."""
+    reps = getattr(args, "reconstruct_rep", None) or []
+    wanted = {head for name in reps for head in reconstruction.head_names(name, len(heads))}
+    return [head for head in heads if head in wanted]
+
+
+def validate_reconstruction(args: argparse.Namespace, parser: argparse.ArgumentParser, supported: bool) -> None:
+    """Shared checks for --reconstruct-rep / --unlabelled-datasets."""
+    reps = getattr(args, "reconstruct_rep", None)
+    unlabelled = getattr(args, "unlabelled_datasets", None)
+    if (reps or unlabelled) and not supported:
+        parser.error(
+            "--reconstruct-rep/--unlabelled-datasets need per-head task weights, which only the "
+            "chemprop-based backends (--model chemprop, --model chemeleon) support"
+        )
+    if unlabelled and not reps:
+        parser.error(
+            "--unlabelled-datasets needs --reconstruct-rep: without a head every molecule can supply a "
+            f"target for, label-free molecules are dropped. Label-free datasets: {unlabelled_datasets()}"
+        )
+    unknown = [name for name in reps or [] if not is_known_input(name)]
+    if unknown:
+        parser.error(f"unknown --reconstruct-rep name(s): {unknown}")
+    if getattr(args, "reconstruct_dims", 0) < 0:
+        parser.error("--reconstruct-dims cannot be negative (0 keeps every usable column)")
 
 
 def prepare_joint_split(

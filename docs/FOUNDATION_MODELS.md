@@ -100,6 +100,37 @@ Other flags: `--learning-rate` (swept like seeds), `--head-lr-mult`, `--batch-si
 (conformer generation). Each run writes `encoder.pt` (an `atom_jepa[...]` / `atom_jepa_bio[...]` input)
 and `head.pt` under `<config>/lr_<lr>_seed_<N>/`.
 
+### Reconstruction heads, and training on unlabelled molecules
+
+A representation is normally an input: `--input mordred` hands it to chemprop as `--descriptors-path`.
+`--reconstruct-rep` does the opposite — it makes that representation's columns into extra regression
+heads the model has to predict from the graph alone.
+
+```bash
+# the blinded molecules join the train split and train the Mordred heads only
+se fm train --model chemeleon --datasets challenge single_conc \
+    --unlabelled-datasets test --reconstruct-rep mordred \
+    --reconstruct-dims 48 --reconstruct-weight 0.2
+```
+
+A descriptor is computable for a molecule with no label, so molecules named by `--unlabelled-datasets`
+(any dataset declaring no training source — `se fm train --list-datasets` names them) still produce
+gradient. They enter the train split with every label head null, the masked loss leaves those heads
+alone, and the encoder sees that chemistry. Nothing leaks: the targets are a deterministic function of
+the SMILES, and no measurement of theirs is read.
+
+Columns are filtered to the finite, non-constant ones, ranked by variance, cut to `--reconstruct-dims`
+(default 48; `0` keeps all) and z-scored, so a reconstruction residual is the size of a pIC50 residual.
+`--reconstruct-weight` (default 0.2) then sets their task weight while label heads stay at 1.0; it is
+emitted as chemprop's `--task-weights`, and passing your own `--task-weights` overrides it. Heads are
+named `Rec000-<rep>`, `Rec001-<rep>`, ....
+
+Both flags need per-head task weights, so they work on `--model chemprop` and `--model chemeleon`;
+the other backends reject them rather than silently weight a descriptor head like a label. A
+representation cannot be both `--input` and `--reconstruct-rep` in one run — that would make the heads
+trivial — and `--reconstruct-rep` builds its heads from the merged table, so it has no meaning with
+`--data-path`.
+
 Chemprop training options (`src/selenocysteine/models/chemprop_ext.py` patches them into
 `chemprop train`; `se fm train` runs chemprop through it):
 

@@ -16,6 +16,8 @@ class Backend:
     results_dir = RESULTS_DIR
     #: Needs --datasets (chemprop can instead take --data-path or --stage).
     requires_datasets = False
+    #: Can weight heads per task, which --reconstruct-rep needs to keep its heads from outvoting the labels.
+    supports_reconstruction = False
 
     def __init__(self, name: str) -> None:
         self.name = name
