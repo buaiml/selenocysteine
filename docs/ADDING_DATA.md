@@ -3,8 +3,9 @@
 *Draft.*
 
 **`src/selenocysteine/data_tools/dataset_defs/` ships empty.** The framework carries no challenge, so the
-first thing a new challenge needs is its datasets. The CYP Inhibition challenge this project was built
-against is on the **`example/cyp`** branch, which is the worked example to copy from.
+first thing a new challenge needs is its datasets. Worked examples to copy from, one challenge per branch:
+**`example/cyp`** (CYP inhibition), **`example/pxr`** (PXR induction) and **`example/expansionrx`**
+(ExpansionRx).
 
 A dataset is one module exporting a `DatasetSpec` named `SPEC`, holding everything it needs: its source URL,
 its `fetch` step, an optional `derive` step, the files each writes, and the training heads the result offers

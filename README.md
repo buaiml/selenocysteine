@@ -7,8 +7,12 @@ different splits, cache every representation, fine-tune and ensemble foundation 
 Face leaderboard and its contestants' method reports, and log every run so any number here can be
 reproduced. Adding a dataset, a representation or a model is one file each.
 
-Challenges it has been pointed at: **CYP inhibition** (branch `example/cyp`), **PXR induction**,
-**ExpansionRx**.
+The `main` branch ships no datasets. Each challenge it has been pointed at lives on its own branch,
+as a worked example of how to get started:
+
+- **CYP inhibition**: [`example/cyp`](https://github.com/dschlesinger/selenocysteine/tree/example/cyp)
+- **PXR induction**: [`example/pxr`](https://github.com/dschlesinger/selenocysteine/tree/example/pxr)
+- **ExpansionRx**: [`example/expansionrx`](https://github.com/dschlesinger/selenocysteine/tree/example/expansionrx)
 
 ## Setup
 
@@ -21,8 +25,8 @@ python3 -m venv .venv
 
 `dataset_defs/` ships **empty**: the framework carries no challenge. A dataset is one file carrying its own
 download and parse step, dropped into `src/selenocysteine/data_tools/dataset_defs/` or any package named in
-`$DATASET_DEFS`. The CYP Inhibition challenge is on the **`example/cyp`** branch, which is the worked
-example to copy. See [docs/ADDING_DATA.md](docs/ADDING_DATA.md).
+`$DATASET_DEFS`. The `example/cyp`, `example/pxr` and `example/expansionrx` branches each add one
+challenge's definitions and are the worked examples to copy. See [docs/ADDING_DATA.md](docs/ADDING_DATA.md).
 
 ```bash
 se data list                  # every known dataset, status, rows, size, what it trains as
