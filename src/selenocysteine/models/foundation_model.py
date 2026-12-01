@@ -500,17 +500,18 @@ def _training_runs(args: argparse.Namespace) -> None:
         model = fields.pop("model", "")
         if args.models and model not in args.models:
             continue
-        datasets = fields.pop("datasets", "[dim]challenge[/]")
+        # Escape the real value, never the markup fallback: `escape` would turn the tag into literal text.
+        datasets = escape(fields.pop("datasets", "")) or "[dim]challenge[/]"
         found = weights_by_run.get(run.path.parent.name, [])
-        aliases = ", ".join(f.alias for f in found) or "[dim]-[/]"
+        aliases = escape(", ".join(f.alias for f in found)) or "[dim]-[/]"
         where = _display_path(found[0].weights.parent) if found else _display_path(run.path.parent)
         status = run.status if run.status == "ok" else f"[yellow]{run.status}[/]"
         rows.append([
             str(run.id),
             model or "[dim]?[/]",
-            escape(datasets),
+            datasets,
             escape(" ".join(f"{k}={v}" if v else k for k, v in fields.items())) or "[dim]defaults[/]",
-            escape(aliases),
+            aliases,
             f"{status} {run.duration}".strip(),
             escape(where),
         ])
