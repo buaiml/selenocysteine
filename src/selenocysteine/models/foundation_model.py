@@ -289,7 +289,10 @@ def _home_finetunes() -> list[Finetune]:
     return found
 
 
-_TRAIN_RUN = re.compile(r"^(?P<id>\d+)__train__model=(?P<model>[a-z_]+?)(?:_(?P<rest>.*))?$")
+# `run_log._clean` rewrites every character outside [A-Za-z0-9.+-] as `-`, so a model whose CLI name holds an
+# underscore reaches the folder name hyphenated: `--model atom_jepa_bio` becomes `model=atom-jepa-bio`. Accept
+# both spellings here and normalise back to the underscored CATALOG key below.
+_TRAIN_RUN = re.compile(r"^(?P<id>\d+)__train__model=(?P<model>[a-z_-]+?)(?:_(?P<rest>.*))?$")
 
 
 def _run_finetunes(runs_dir: Path) -> list[Finetune]:
@@ -299,9 +302,11 @@ def _run_finetunes(runs_dir: Path) -> list[Finetune]:
     found: list[tuple[Finetune, str]] = []
     for folder in sorted(runs_dir.iterdir()):
         match = _TRAIN_RUN.fullmatch(folder.name)
-        if not folder.is_dir() or not match or match["model"] not in CATALOG or CATALOG[match["model"]].kind is None:
+        if not folder.is_dir() or not match:
             continue
-        model = match["model"]
+        model = match["model"].replace("-", "_")
+        if model not in CATALOG or CATALOG[model].kind is None:
+            continue
         kind = KINDS[CATALOG[model].kind]
         weights = sorted(w for w in folder.rglob(kind.weights_glob) if w.is_file())
         name = f"{match['id']} {match['rest'] or ''}".strip()
