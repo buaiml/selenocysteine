@@ -29,7 +29,7 @@ from tqdm import tqdm
 from selenocysteine.data_tools.merge_datasets import parse_dataset_specs
 from selenocysteine.data_tools.paths import RESULTS_DIR
 from selenocysteine.models.training.base import Backend
-from selenocysteine.models.training.common import prepare_joint_split, write_val_outputs
+from selenocysteine.models.training.common import prepare_joint_split, resolve_init, write_val_outputs
 from selenocysteine.models.training.unimol import check_cuda, set_seed
 
 _CLIP_NORM = 1.0
@@ -214,12 +214,14 @@ class AtomJEPABackend(Backend):
         print(f"Heads: {len(target_columns)} ({len(eval_map)} scored)")
         print(f"Fit molecules: {len(fit_df)}, holdout molecules: {len(hold_df)}")
         print(f"Challenge validation molecules (scored only): {len(val_df)}")
-        print(f"Encoder: {self.variant}, learning rate {args.learning_rate}, head x{args.head_lr_mult}, seed {args.seed}")
+        # --init continues from an encoder.pt a previous run wrote; otherwise the pretrained variant.
+        start_from = resolve_init(args, args.parser) or self.variant
+        print(f"Encoder: {start_from}, learning rate {args.learning_rate}, head x{args.head_lr_mult}, seed {args.seed}")
         print(f"Device: {'CUDA' if use_cuda else 'CPU'}")
 
         from atom_jepa import AtomJEPA as Encoder
 
-        model = Encoder.from_pretrained(self.variant, device="cuda" if use_cuda else "cpu", precision=args.precision, verbose=False)
+        model = Encoder.from_pretrained(start_from, device="cuda" if use_cuda else "cpu", precision=args.precision, verbose=False)
         model.set_grad_checkpointing(True)
         width = model.embedding_dim
         head = nn.Sequential(nn.Linear(width, width), nn.SiLU(), nn.Linear(width, len(target_columns))).to(model.device)
@@ -273,7 +275,7 @@ class AtomJEPABackend(Backend):
             fit_df,
             dict(zip(target_columns, val_pred.T)),
             eval_map,
-            {"learning_rate": args.learning_rate, "seed": args.seed, "best_epoch": best_epoch, "holdout_mae": best_mae, "encoder": self.variant},
+            {"learning_rate": args.learning_rate, "seed": args.seed, "best_epoch": best_epoch, "holdout_mae": best_mae, "encoder": start_from},
         )
         return 0
 

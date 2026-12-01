@@ -63,6 +63,7 @@ from selenocysteine.data_tools import reconstruction
 from selenocysteine.models.training.common import (
     merge_stage,
     reconstruction_heads,
+    resolve_init,
     slug,
     validate_reconstruction,
 )
@@ -257,6 +258,8 @@ class ChempropBackend(Backend):
         unknown_inputs = [n for n in args.input or [] if not is_known_input(n)]
         if unknown_inputs:
             parser.error(f"unknown --input name(s): {unknown_inputs}")
+        if args.init is not None and args.from_foundation not in (None, self.foundation):
+            parser.error("--init and --from-foundation both name the starting weights; pass one")
         if args.reconstruct_rep and args.data_path is not None:
             parser.error("--reconstruct-rep builds heads from the merged table; it has no meaning with --data-path")
         overlap = set(args.reconstruct_rep or []) & set(args.input or [])
@@ -288,13 +291,17 @@ class ChempropBackend(Backend):
             return 1
 
         results_root = self.results_dir
+        # --init replaces the backend's own starting weights (CheMeleon, or nothing for plain chemprop).
+        start_from = resolve_init(args, parser) or args.from_foundation
+        if start_from != args.from_foundation:
+            print(f"  starting from {start_from}", file=sys.stderr)
         if stage_specs is None:  # a ready table: one plain run
             output_dir = args.output_dir or results_root / f"{args.data_path.stem}_{'+'.join(args.target_columns)}"
             output_dir.mkdir(parents=True, exist_ok=True)
             features = descriptor_flags(pl.read_csv(args.data_path), args.input, output_dir)
             cmd = build_command(
                 args.data_path, args.smiles_column, args.target_columns, output_dir, args.epochs, args.seed,
-                args.from_foundation, _with_loss(args.loss_function, "regression") + features + sweep_flags + extra_args,
+                start_from, _with_loss(args.loss_function, "regression") + features + sweep_flags + extra_args,
             )
             print(f"Running: {' '.join(cmd)}", file=sys.stderr)
             return subprocess.run(cmd, check=False).returncode
@@ -309,7 +316,7 @@ class ChempropBackend(Backend):
         output_dir = args.output_dir or results_root / "__".join(slug(s) for s in stage_specs)
         output_dir.mkdir(parents=True, exist_ok=True)
 
-        foundation = args.from_foundation
+        foundation = start_from
         for index, specs in enumerate(parsed):
             final = index == n_stages - 1
             label = f"stage {index + 1}/{n_stages}"
