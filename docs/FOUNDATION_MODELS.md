@@ -119,6 +119,30 @@ gradient. They enter the train split with every label head null, the masked loss
 alone, and the encoder sees that chemistry. Nothing leaks: the targets are a deterministic function of
 the SMILES, and no measurement of theirs is read.
 
+The two flags name different things, and the difference is what each contributes:
+
+| | `--datasets` | `--unlabelled-datasets` |
+|---|---|---|
+| what it contributes | heads *and* molecules | molecules only |
+| the dataset declares | one or more training sources | no training source |
+| where its rows land | the pinned split (train/val/test) | always train |
+| scored | the challenge heads are | never |
+| needs `--reconstruct-rep` | no | yes — otherwise its rows have no target and are dropped |
+
+### The blind-set leak filter
+
+Every merge ends by dropping training rows whose InChIKey connectivity block appears in the blind test
+set (`  dropping N row(s) whose skeleton is in the blind test set`). It exists because auxiliary data
+leaks: a public source like ChEMBL or PubChem, or an in-house table covering more molecules than the
+scored split, can carry a measurement of a blind molecule, and training on it would score that molecule
+against its own label. Matching on the connectivity block rather than the exact structure means a salt,
+a charge state or a stereoisomer of a blind molecule is caught too.
+
+`--unlabelled-datasets` molecules are added **after** that filter, deliberately: they usually *are* the
+blind set, so the filter would remove precisely the rows being added. That is sound because they arrive
+with every label null — the filter guards against importing a blind molecule's *label*, and these rows
+carry none. Only their structure is used, for targets computed from the SMILES.
+
 Columns are filtered to the finite, non-constant ones, ranked by variance, cut to `--reconstruct-dims`
 (default 48; `0` keeps all) and z-scored, so a reconstruction residual is the size of a pIC50 residual.
 `--reconstruct-weight` (default 0.2) then sets their task weight while label heads stay at 1.0; it is
