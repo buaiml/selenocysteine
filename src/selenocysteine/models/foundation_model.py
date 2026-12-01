@@ -490,9 +490,14 @@ def _flag_fields(flags: str) -> dict[str, str]:
 def _training_runs(args: argparse.Namespace) -> None:
     """`se fm training-runs`: what each training run was given, and where its weights landed."""
     runs = [r for r in list_runs(args.dir) if r.kind == "train"]
-    weights_by_run = {}
+    # Key on the run folder, which is what the rows below look up. `Finetune.name` is a display string built as
+    # "<id> <flags>", never equal to a folder name, and `_home_finetunes` weights live outside args.dir entirely.
+    runs_root = args.dir.resolve()
+    weights_by_run: dict[str, list[Finetune]] = {}
     for f in discover(args.dir):
-        weights_by_run.setdefault(f.name, []).append(f)
+        folder = next((p for p in f.weights.resolve().parents if p.parent == runs_root), None)
+        if folder is not None:
+            weights_by_run.setdefault(folder.name, []).append(f)
 
     rows = []
     for run in runs:
