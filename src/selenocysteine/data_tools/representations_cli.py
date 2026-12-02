@@ -14,7 +14,7 @@ from rich.markup import escape
 from rich.table import Table
 
 from selenocysteine.data_tools import standardization
-from selenocysteine.data_tools.inputs import INPUT_REGISTRY, featurize, is_known_input, is_supervised_input
+from selenocysteine.data_tools.inputs import _CACHE_STEMS, INPUT_REGISTRY, featurize, is_known_input, is_supervised_input
 from selenocysteine.data_tools.datasets import challenge
 from selenocysteine.data_tools.load import load_data, load_test, load_train, test_file, train_file
 from selenocysteine.representations.embedding_metrics import evaluate_embedding, evaluate_shift, fingerprint_shift
@@ -131,7 +131,7 @@ def _check(cache_dir: Path, smiles: set[str] | None) -> None:
 
     blank_cover = [f"[red]0/{len(smiles)}[/]"] if smiles is not None else []
     for name in INPUT_REGISTRY:
-        if name not in cached:
+        if _CACHE_STEMS.get(name, name) not in cached:  # `unimol` caches as unimolv2_<size>
             table.add_row(f"[dim]{name}[/]", *([""] if show_alias else []), "[dim]not cached[/]", "", "", "", *blank_cover)
     specs = _finetune_specs() if uncached_aliases else {}
     for alias in uncached_aliases:
