@@ -51,14 +51,18 @@ def _size(num_bytes: int) -> str:
 _SPEC_KINDS = ("chemprop", UNIMOL_CACHE_STEM, "unimol", "atom_jepa_bio", "atom_jepa", "monroe")
 
 
-def _aliases_by_stem(stems: list[str]) -> dict[str, str]:
+def _aliases_by_stem(stems: list[str]) -> tuple[dict[str, str], dict[str, list[str]]]:
     """Map each cached stem to the foundation-path alias naming the weights it came from, where there is one.
 
     Matches the way `featurize` picks a stem: by the weights' size and mtime when they are here, and by the path
     alone only when they are gone and exactly one embedding was made from it.
+
+    Also returns, per alias with no match, the stems made from its path whose size or mtime differ: an embedding
+    of older weights, or of these same weights copied without their timestamps (scp without -p).
     """
     kinds = "|".join(re.escape(k) for k in _SPEC_KINDS)
     found: dict[str, str] = {}
+    outdated: dict[str, list[str]] = {}
     for alias, path in load_aliases().items():
         resolved = Path(path).expanduser().resolve()
         slug = re.sub(r"[^A-Za-z0-9]+", "_", str(resolved)).strip("_")[-80:]
@@ -71,9 +75,11 @@ def _aliases_by_stem(stems: list[str]) -> dict[str, str]:
             matches = candidates if len(candidates) == 1 else []
         else:
             matches = [s for s in candidates if s.endswith(f"_{stat.st_size}_{int(stat.st_mtime)}")]
+            if not matches and candidates:
+                outdated[alias] = candidates
         for stem in matches:
             found[stem] = alias
-    return found
+    return found, outdated
 
 
 def _finetune_specs() -> dict[str, str]:
@@ -86,7 +92,7 @@ def _finetune_specs() -> dict[str, str]:
 def _check(cache_dir: Path, smiles: set[str] | None) -> None:
     """Print one row per cached representation, plus registered inputs and fine-tunes that have no cache yet."""
     npys = sorted(cache_dir.glob("*.npy")) if cache_dir.exists() else []
-    aliases = _aliases_by_stem([npy.stem for npy in npys])
+    aliases, outdated = _aliases_by_stem([npy.stem for npy in npys])
     # A fine-tune with nothing cached has no stem to match, so it would otherwise vanish from the table entirely:
     # list it too, at 0 molecules, so `se rep embed` has something to name.
     uncached_aliases = [a for a in sorted(load_aliases()) if a not in set(aliases.values())]
@@ -138,9 +144,18 @@ def _check(cache_dir: Path, smiles: set[str] | None) -> None:
         # The spec is what `--input` wants; without a discoverable run (weights on another machine) there is
         # nothing to print there, and the Alias column already carries the name.
         label = escape(specs[alias]) if alias in specs else "-"
-        table.add_row(f"[dim]{label}[/]", *([escape(alias)] if show_alias else []), "[dim]not cached[/]", "", "", "", *blank_cover)
+        # A cache from this path whose size or mtime differ: `featurize` won't read it, but say it is there.
+        status = "[yellow]possibly outdated[/]" if alias in outdated else "[dim]not cached[/]"
+        table.add_row(f"[dim]{label}[/]", *([escape(alias)] if show_alias else []), status, "", "", "", *blank_cover)
     console.print(f"[dim]cache dir:[/] {cache_dir}  [dim]Covers = cached molecules out of {len(smiles)} train+test[/]" if smiles is not None else f"[dim]cache dir:[/] {cache_dir}")
     console.print(table)
+    if outdated:
+        console.print(
+            "[yellow]possibly outdated[/]: a cache exists for this weights path, but the weights' size or mtime "
+            "differ from when it was embedded (retrained, or copied without timestamps: use `scp -p`). "
+            "`se rep embed` re-embeds. Stale caches: "
+            + "; ".join(f"{a}: {', '.join(stems)}" for a, stems in sorted(outdated.items()))
+        )
 
 
 _BASELINE = "morgan"
