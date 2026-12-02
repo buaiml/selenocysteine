@@ -89,13 +89,22 @@ def _finetune_specs() -> dict[str, str]:
     return {f.alias: f"{CATALOG[f.model].kind}[{f.alias}]" for f in discover() if f.alias and CATALOG[f.model].kind}
 
 
-def _check(cache_dir: Path, smiles: set[str] | None) -> None:
-    """Print one row per cached representation, plus registered inputs and fine-tunes that have no cache yet."""
+def _check(cache_dir: Path, smiles: set[str] | None, default_only: bool = False) -> None:
+    """Print one row per cached representation, plus registered inputs and fine-tunes that have no cache yet.
+
+    With `default_only`, only the inputs that ship with the repo (INPUT_REGISTRY, pretrained foundation models
+    included): no fine-tune, alias or other weights-path cache.
+    """
     npys = sorted(cache_dir.glob("*.npy")) if cache_dir.exists() else []
-    aliases, outdated = _aliases_by_stem([npy.stem for npy in npys])
-    # A fine-tune with nothing cached has no stem to match, so it would otherwise vanish from the table entirely:
-    # list it too, at 0 molecules, so `se rep embed` has something to name.
-    uncached_aliases = [a for a in sorted(load_aliases()) if a not in set(aliases.values())]
+    if default_only:
+        native = {_CACHE_STEMS.get(name, name) for name in INPUT_REGISTRY}
+        npys = [npy for npy in npys if npy.stem in native]
+        aliases, outdated, uncached_aliases = {}, {}, []
+    else:
+        aliases, outdated = _aliases_by_stem([npy.stem for npy in npys])
+        # A fine-tune with nothing cached has no stem to match, so it would otherwise vanish from the table entirely:
+        # list it too, at 0 molecules, so `se rep embed` has something to name.
+        uncached_aliases = [a for a in sorted(load_aliases()) if a not in set(aliases.values())]
     show_alias = bool(aliases) or bool(uncached_aliases)
     table = Table(box=box.SIMPLE_HEAD, header_style="bold cyan", pad_edge=False)
     table.add_column("Representation", style="bold", overflow="fold")
@@ -336,6 +345,12 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
         standardization.add_argument(sub)
 
     listing = commands.add_parser("list", help="Show which representations are cached and how complete they are")
+    listing.add_argument(
+        "--default",
+        action="store_true",
+        help="Only the representations that ship with the repo, pretrained foundation models included; "
+        "hide fine-tunes and other weights-path caches",
+    )
     shared(listing)
     listing.set_defaults(run=_list)
 
@@ -389,7 +404,7 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
 def _list(args: argparse.Namespace) -> None:
     """`se rep list`: the cache, one row per representation."""
     smiles = set(_molecules(args.data_dir)["SMILES"].to_list()) if (args.data_dir / train_file()).exists() else None
-    _check(args.cache_dir, smiles)
+    _check(args.cache_dir, smiles, default_only=args.default)
 
 
 def _embed(args: argparse.Namespace) -> None:
