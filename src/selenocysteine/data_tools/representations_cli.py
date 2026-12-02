@@ -19,6 +19,7 @@ from selenocysteine.data_tools.datasets import challenge
 from selenocysteine.data_tools.load import load_data, load_test, load_train, test_file, train_file
 from selenocysteine.representations.embedding_metrics import evaluate_embedding, evaluate_shift, fingerprint_shift
 from selenocysteine.representations.foundation_alias import load_aliases
+from selenocysteine.representations.unimol import PRETRAINED_CACHE_STEM as UNIMOL_CACHE_STEM
 from selenocysteine.data_tools.paths import DATA_DIR, FEATURE_DIR
 from selenocysteine.models.run_log import clean_interrupt
 
@@ -45,19 +46,33 @@ def _size(num_bytes: int) -> str:
     raise AssertionError
 
 
-# Cache stems are "{kind}_{path slug}_{size}_{mtime}", so an alias's path identifies its stems without the weights.
-_SPEC_KINDS = ("chemprop", "unimol", "atom_jepa_bio", "atom_jepa", "monroe")
+# Cache stems are "{kind}_{path slug}_{size}_{mtime}". The slug keeps only the path's last 80 characters, so
+# runs whose paths differ earlier share it and only the size and mtime tell their caches apart.
+_SPEC_KINDS = ("chemprop", UNIMOL_CACHE_STEM, "unimol", "atom_jepa_bio", "atom_jepa", "monroe")
 
 
 def _aliases_by_stem(stems: list[str]) -> dict[str, str]:
-    """Map each cached stem to the foundation-path alias naming the weights it came from, where there is one."""
+    """Map each cached stem to the foundation-path alias naming the weights it came from, where there is one.
+
+    Matches the way `featurize` picks a stem: by the weights' size and mtime when they are here, and by the path
+    alone only when they are gone and exactly one embedding was made from it.
+    """
+    kinds = "|".join(re.escape(k) for k in _SPEC_KINDS)
     found: dict[str, str] = {}
     for alias, path in load_aliases().items():
-        slug = re.sub(r"[^A-Za-z0-9]+", "_", str(Path(path).expanduser().resolve())).strip("_")[-80:]
-        prefixes = tuple(f"{kind}_{slug}_" for kind in _SPEC_KINDS)
-        for stem in stems:
-            if stem.startswith(prefixes):
-                found[stem] = alias
+        resolved = Path(path).expanduser().resolve()
+        slug = re.sub(r"[^A-Za-z0-9]+", "_", str(resolved)).strip("_")[-80:]
+        pattern = re.compile(rf"(?:{kinds})_{re.escape(slug)}_(\d+_\d+)")
+        candidates = [s for s in stems if (m := pattern.fullmatch(s))]
+        weights = resolved / "weights.pt" if resolved.is_dir() else resolved  # a monroe spec names its checkpoint dir
+        try:
+            stat = weights.stat()
+        except OSError:
+            matches = candidates if len(candidates) == 1 else []
+        else:
+            matches = [s for s in candidates if s.endswith(f"_{stat.st_size}_{int(stat.st_mtime)}")]
+        for stem in matches:
+            found[stem] = alias
     return found
 
 
