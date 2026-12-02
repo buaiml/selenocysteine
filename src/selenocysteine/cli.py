@@ -3,6 +3,7 @@
     se data list                      datasets: list, fetch, remove, alias, explore, compare
     se fm train --model chemeleon     foundation models: list, training-runs, train, embed, alias
     se rep embed chemeleon            the feature cache: list, embed, stats
+    se models show tabpfn             the models `se run` takes: list, show
     se run --input morgan             train and score models
     se plot predictions.csv           redraw a run's plots
     se logs show 12                   previous runs
@@ -18,6 +19,7 @@ _TOOLS = {
     "data": ("selenocysteine.data_tools.data_cli", "datasets: list, fetch, remove, alias, explore, compare"),
     "fm": ("selenocysteine.models.foundation_model", "foundation models: list, training-runs, train, embed, alias"),
     "rep": ("selenocysteine.data_tools.representations_cli", "the feature cache: list, embed, stats"),
+    "models": ("selenocysteine.models.models_cli", "the models `se run --model` takes: list, show"),
     "run": ("selenocysteine.models.evaluate", "train and score models on a train/val split"),
     "plot": ("selenocysteine.models.plot_results", "redraw a run's plots from a saved predictions CSV"),
     "logs": ("selenocysteine.models.run_log", "previous runs: list, show"),
