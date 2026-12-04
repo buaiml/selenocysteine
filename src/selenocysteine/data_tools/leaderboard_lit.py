@@ -48,6 +48,10 @@ from selenocysteine.data_tools.download_leaderboard import (
 from selenocysteine.data_tools.paths import RESULTS_DIR
 
 LINK_COLUMN = "Model Report Link"
+# Column names differ between challenge Spaces; the first one present in a CSV is used.
+USER_COLUMNS = ("Username", "user")
+LINK_COLUMNS = (LINK_COLUMN, "model details", "model_report")
+OPEN_CODE_COLUMNS = ("Open Code",)
 SHA = re.compile(r"^[0-9a-f]{7,40}$")
 URL_RE = re.compile(r"https?://[^\s,;<>\"']+")
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) leaderboard-lit"
@@ -125,18 +129,28 @@ class Result:
 # ---------------------------------------------------------------- link collection
 
 
+def board_name(path: Path) -> str:
+    """Leaderboard of a `<stem>__<UTC stamp>.csv` snapshot; the stem itself may contain `__`."""
+    stem, _, stamp = path.stem.rpartition("__")
+    return stem if stem and re.fullmatch(r"\d{8}T\d{6}Z", stamp) else path.stem
+
+
+def _first(row: dict[str, str], columns: tuple[str, ...]) -> str | None:
+    return next((row[c] for c in columns if c in row), None)
+
+
 def read_snapshots(paths: list[Path]) -> dict[tuple[str, str], Link]:
-    """Every (user, url) pair in the `Model Report Link` column of the given leaderboard CSVs."""
+    """Every (user, url) pair in the model-report column of the given leaderboard CSVs."""
     links: dict[tuple[str, str], Link] = {}
     for p in paths:
-        board = p.stem.split("__")[0]
+        board = board_name(p)
         for row in csv.DictReader(io.StringIO(p.read_text(encoding="utf-8-sig"))):
-            user = (row.get("Username") or "").strip()
-            for url in URL_RE.findall(row.get(LINK_COLUMN) or ""):
+            user = (_first(row, USER_COLUMNS) or "").strip()
+            for url in URL_RE.findall(_first(row, LINK_COLUMNS) or ""):
                 url = url.rstrip(").,;]")
                 link = links.setdefault((user, url), Link(url, user))
                 link.boards.add(board)
-                link.open_code.add((row.get("Open Code") or "").strip())
+                link.open_code.add((_first(row, OPEN_CODE_COLUMNS) or "").strip())
     return links
 
 
@@ -144,7 +158,7 @@ def latest_snapshots(folder: Path) -> list[Path]:
     """The newest snapshot of each leaderboard in a `download-leaderboard` folder."""
     newest: dict[str, Path] = {}
     for p in sorted(folder.glob("*.csv")):
-        newest[p.stem.split("__")[0]] = p
+        newest[board_name(p)] = p
     return sorted(newest.values())
 
 
