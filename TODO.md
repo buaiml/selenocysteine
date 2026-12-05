@@ -14,3 +14,4 @@ Skills.md for agents, for cli and automated lit review
 Automated keyword and hierarchy analysis for leaderboard
 Contributing.md, focus on minimal code edits, modularity, and reusability (cache when possible)
 Monroe finetuning
+Hyperparameter search for FT with data subset (from https://arxiv.org/pdf/2209.01712)
