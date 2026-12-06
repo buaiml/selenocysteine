@@ -10,6 +10,11 @@ from selenocysteine.representations.atom_jepa import AtomJEPA, AtomJEPABio
 from selenocysteine.representations.atom_jepa import cache_name as atom_jepa_cache_name
 from selenocysteine.representations.atom_jepa import cache_prefix as atom_jepa_cache_prefix
 from selenocysteine.representations.atom_jepa import parse_spec as parse_atom_jepa_spec
+from selenocysteine.representations.chemberta import ChemBERTa
+from selenocysteine.representations.chemberta import PRETRAINED_CACHE_STEM as CHEMBERTA_PRETRAINED_CACHE_STEM
+from selenocysteine.representations.chemberta import cache_name as chemberta_cache_name
+from selenocysteine.representations.chemberta import cache_prefix as chemberta_cache_prefix
+from selenocysteine.representations.chemberta import parse_spec as parse_chemberta_spec
 from selenocysteine.representations.chemeleon import CheMeleon
 from selenocysteine.representations.chemprop_weights import ChempropWeights, cache_name, cache_prefix, parse_spec
 from selenocysteine.representations.rdkit_descriptors import RDKitDescriptors
@@ -44,6 +49,7 @@ from selenocysteine.data_tools.standardization import get_mode, standardize_many
 
 _rdkit = RDKitDescriptors()
 _chemeleon = CheMeleon()
+_chemberta = ChemBERTa()
 _morgan = MorganFingerprint()
 _count_morgan = CountMorganFingerprint()
 _maccs = MACCS()
@@ -80,6 +86,10 @@ def _atom_jepa_features(df: pl.DataFrame) -> np.ndarray:
 
 def _atom_jepa_bio_features(df: pl.DataFrame) -> np.ndarray:
     return _atom_jepa_bio.transform(df["SMILES"])
+
+
+def _chemberta_features(df: pl.DataFrame) -> np.ndarray:
+    return _chemberta.transform(df["SMILES"])
 
 
 def _rdkit_features(df: pl.DataFrame) -> np.ndarray:
@@ -165,6 +175,8 @@ INPUT_REGISTRY: dict[str, Callable[[pl.DataFrame], np.ndarray]] = {
     _cyp_mech.name: _cyp_mech_features,
     # --- Monroe GRIT foundation model (3D; checkpoint downloads on first use) ---
     _monroe.name: _monroe_features,
+    # --- ChemBERTa-2 SMILES language model (77M-molecule MLM checkpoint; downloads on first use) ---
+    _chemberta.name: _chemberta_features,
     # --- RDKit Avalon fingerprints ---
     _avalon.name: _avalon_features,
     _count_avalon.name: _count_avalon_features,
@@ -229,7 +241,7 @@ def _supervised_one(
 
 # Registered inputs whose cache file is not named after the input: the name stays `unimol`, but the rows an
 # encoder writes are its own, so the Uni-Mol v2 cache must not be read as the v1 one left under data/features/unimol.*.
-_CACHE_STEMS = {_unimol.name: UNIMOL_PRETRAINED_CACHE_STEM}
+_CACHE_STEMS = {_unimol.name: UNIMOL_PRETRAINED_CACHE_STEM, _chemberta.name: CHEMBERTA_PRETRAINED_CACHE_STEM}
 
 
 def _stem_for_spec(input_name: str, prefix: str, exact: Callable[[str], str], cache_dir: Path) -> str:
@@ -260,7 +272,7 @@ def _stem_for_spec(input_name: str, prefix: str, exact: Callable[[str], str], ca
 
 
 def is_known_input(name: str) -> bool:
-    """True for a registered input, a supervised input such as `nn_features[...]`, or a `chemprop[/path]`, `unimol[/path/to/model_0.pth]`, `atom_jepa[/path/encoder.pt]` or `monroe[/path/to/checkpoint]` spec."""
+    """True for a registered input, a supervised input such as `nn_features[...]`, or a `chemprop[/path]`, `unimol[/path/to/model_0.pth]`, `atom_jepa[/path/encoder.pt]`, `monroe[/path/to/checkpoint]` or `chemberta[/path/encoder.pt]` spec."""
     return (
         name in INPUT_REGISTRY
         or is_supervised_input(name)
@@ -268,6 +280,7 @@ def is_known_input(name: str) -> bool:
         or parse_unimol_spec(name) is not None
         or parse_atom_jepa_spec(name) is not None
         or parse_monroe_spec(name) is not None
+        or parse_chemberta_spec(name) is not None
     )
 
 
@@ -300,6 +313,7 @@ def _featurize_one(df: pl.DataFrame, input_name: str, cache_dir: Path, standardi
     unimol_weights = parse_unimol_spec(input_name)
     atom_jepa_spec = parse_atom_jepa_spec(input_name)
     monroe_checkpoint = parse_monroe_spec(input_name)
+    chemberta_weights = parse_chemberta_spec(input_name)
     if weights is not None:
         stem = _stem_for_spec(input_name, cache_prefix(input_name), cache_name, cache_dir)
     elif unimol_weights is not None:
@@ -308,6 +322,8 @@ def _featurize_one(df: pl.DataFrame, input_name: str, cache_dir: Path, standardi
         stem = _stem_for_spec(input_name, atom_jepa_cache_prefix(input_name), atom_jepa_cache_name, cache_dir)
     elif monroe_checkpoint is not None:
         stem = _stem_for_spec(input_name, monroe_cache_prefix(input_name), monroe_cache_name, cache_dir)
+    elif chemberta_weights is not None:
+        stem = _stem_for_spec(input_name, chemberta_cache_prefix(input_name), chemberta_cache_name, cache_dir)
     else:
         stem = _CACHE_STEMS.get(input_name, input_name)
     npy_path = cache_dir / f"{stem}.npy"
@@ -332,6 +348,8 @@ def _featurize_one(df: pl.DataFrame, input_name: str, cache_dir: Path, standardi
             new_features = encoder(path=path).transform(missing_df["SMILES"])
         elif monroe_checkpoint is not None:
             new_features = Monroe(monroe_checkpoint).transform(missing_df["SMILES"])
+        elif chemberta_weights is not None:
+            new_features = ChemBERTa(chemberta_weights).transform(missing_df["SMILES"])
         elif input_name not in INPUT_REGISTRY:
             # A spec resolved to an embedding whose weights are gone: those rows are all there is.
             raise ValueError(
@@ -377,7 +395,7 @@ def featurize(
     names = [input_names] if isinstance(input_names, str) else input_names
     unknown = [n for n in names if not is_known_input(n)]
     if unknown:
-        raise ValueError(f"Unknown input(s): {unknown}. Available: {list(INPUT_REGISTRY.keys())}, {list(SUPERVISED_INPUT_REGISTRY)} or chemprop[/path/to/weights], unimol[/path/to/model_0.pth], atom_jepa[/path/encoder.pt] or monroe[/path/to/checkpoint]")
+        raise ValueError(f"Unknown input(s): {unknown}. Available: {list(INPUT_REGISTRY.keys())}, {list(SUPERVISED_INPUT_REGISTRY)} or chemprop[/path/to/weights], unimol[/path/to/model_0.pth], atom_jepa[/path/encoder.pt], monroe[/path/to/checkpoint] or chemberta[/path/encoder.pt]")
     needs_labels = [n for n in names if is_supervised_input(n)]
     if needs_labels and supervision is None:
         raise ValueError(

@@ -932,7 +932,7 @@ def _resolve_inputs(groups: list[list[str]]) -> list[list[str]]:
 
 def _short(label: str) -> str:
     """Shorten `chemprop[/long/path/best.pt]` to `chemprop[best.pt]` for display."""
-    return re.sub(r"(chemprop|unimol|atom_jepa_bio|atom_jepa|monroe)\[([^\]]*)\]", lambda m: f"{m.group(1)}[{Path(m.group(2)).name}]", label)
+    return re.sub(r"(chemprop|unimol|atom_jepa_bio|atom_jepa|monroe|chemberta)\[([^\]]*)\]", lambda m: f"{m.group(1)}[{Path(m.group(2)).name}]", label)
 
 
 def _aggregate(results: list[tuple[str, str, str, dict[str, float]]]) -> list[tuple[str, str, dict[str, float]]]:

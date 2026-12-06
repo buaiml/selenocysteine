@@ -20,8 +20,8 @@ se fm embed --model challenge_0 --dataset tdc_hlm   # one fine-tune (by alias), 
 se fm train --model chemeleon --datasets challenge  # see Training, below
 ```
 
-The models are `chemprop` (no pretrained weights), `chemeleon`, `unimol`, `atom_jepa`, `atom_jepa_bio` and
-`monroe` (embedding only, no fine-tuning). Fine-tunes are found in the `se fm train` run folders
+The models are `chemprop` (no pretrained weights), `chemeleon`, `unimol`, `atom_jepa`, `atom_jepa_bio`,
+`chemberta` and `monroe` (embedding only, no fine-tuning). Fine-tunes are found in the `se fm train` run folders
 (`results/runs/<id>__train__model=<model>_.../`) and in the older per-model homes (`results/chemprop/`,
 `results/unimol/`, ...). Each gets an alias saved in `foundation-path-alias.csv`, usable as `chemprop[ALIAS]`,
 `unimol[ALIAS]` or `atom_jepa[ALIAS]` wherever an input is accepted. When the terminal is too narrow for the weights
@@ -43,6 +43,7 @@ Pick the model with `--model`:
 | `unimol` | Uni-Mol fine-tuned (needs `unimol_tools`; uses the GPU if available, `--cpu` to force CPU) |
 | `atom_jepa` | Atom-JEPA `molecules` encoder fine-tuned with an MLP head (needs `atom-jepa`; GPU recommended) |
 | `atom_jepa_bio` | same, started from the Atom-JEPA-Bio encoder (`molecules` continued on PCBA bioassays) |
+| `chemberta` | ChemBERTa-2 (`DeepChem/ChemBERTa-77M-MLM`) fine-tuned with an MLP head on the mean-pooled token states (needs `transformers`) |
 
 ```bash
 se fm train --list-datasets                     # selectable sources
@@ -88,17 +89,20 @@ a molecule in both is one row that follows the challenge side. Held out means he
 auxiliary label does not train either. Molecules in the blind set are dropped.
 
 With several runs, outputs go to
-`<output-dir>/<config>/seed<N>` (default `results/chemprop/`, `results/chemprop/chemeleon/`, `results/unimol/`, `results/atom_jepa/` or `results/atom_jepa_bio/`). Shared flags:
+`<output-dir>/<config>/seed<N>` (default `results/chemprop/`, `results/chemprop/chemeleon/`, `results/unimol/`, `results/atom_jepa/`, `results/atom_jepa_bio/` or `results/chemberta/`). Shared flags:
 `--target-columns`, `--split-strategy`, `--split-seed`, `--epochs`, `--seed`,
 `--output-dir`.
 
-`atom_jepa` and `atom_jepa_bio` early-stop whichever datasets are listed: the labelled training
+`atom_jepa`, `atom_jepa_bio` and `chemberta` early-stop whichever datasets are listed: the labelled training
 molecules are split by scaffold into a fit set and a holdout (`--holdout-frac`, default 0.1),
 training stops after `--patience` epochs (default 5) without a better holdout masked MAE, and the best
 epoch's weights are kept. The pinned challenge val split is only scored, never used to pick the epoch.
-Other flags: `--learning-rate` (swept like seeds), `--head-lr-mult`, `--batch-size`, `--workers`
-(conformer generation). Each run writes `encoder.pt` (an `atom_jepa[...]` / `atom_jepa_bio[...]` input)
-and `head.pt` under `<config>/lr_<lr>_seed_<N>/`.
+Other flags: `--learning-rate` (swept like seeds), `--head-lr-mult`, `--batch-size`, and `--workers`
+(conformer generation, Atom-JEPA only; ChemBERTa-2 reads SMILES directly and needs no conformers). Each
+run writes `encoder.pt` (an `atom_jepa[...]` / `atom_jepa_bio[...]` / `chemberta[...]` input) and
+`head.pt` under `<config>/lr_<lr>_seed_<N>/`. ChemBERTa-2's `encoder.pt` holds the encoder state dict and
+the hub id it started from, so the architecture is rebuilt from the hub and only the weights come from the
+file; its default learning rate is 3e-5, the usual scale for fine-tuning a pretrained transformer.
 
 ### Starting from existing weights
 
@@ -113,7 +117,7 @@ se fm train --model chemeleon --datasets challenge --init runA --epochs 20   # c
 
 It takes a path or an alias recorded with `se fm alias`, and what it points at depends on the backend:
 a chemprop checkpoint for `--model chemprop`/`chemeleon`, an `encoder.pt` for `--model atom_jepa`/
-`atom_jepa_bio`, and a finished run **directory** for `--model unimol` (Uni-Mol saves a folder, not a
+`atom_jepa_bio`/`chemberta`, and a finished run **directory** for `--model unimol` (Uni-Mol saves a folder, not a
 single file). A path that is neither an existing file nor a known alias is an error naming the aliases
 that do exist, and the wrong kind of path for the backend is an error too, rather than a confusing
 failure inside the trainer.

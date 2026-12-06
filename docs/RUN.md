@@ -54,7 +54,8 @@ se run --models tabpfn[pca=None,device=cpu]
 ```
 
 Inputs use the same shape where they take options at all: `nn_features[space=rdkit,k=10,power=2]`, and
-the weights specs `chemprop[ALIAS]`, `unimol[/path/model_0.pth]`, `atom_jepa[/path/encoder.pt]`.
+the weights specs `chemprop[ALIAS]`, `unimol[/path/model_0.pth]`, `atom_jepa[/path/encoder.pt]`,
+`chemberta[/path/encoder.pt]`.
 
 What the parser does with a value (`models/hyperparams.py`):
 

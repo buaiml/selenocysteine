@@ -98,7 +98,7 @@ def masked_abs_error(pred: torch.Tensor, y: torch.Tensor) -> tuple[torch.Tensor,
     return err.sum(dim=0), mask.sum(dim=0)
 
 
-def _batches(n: int, batch_size: int, rng: np.random.Generator | None):
+def batches(n: int, batch_size: int, rng: np.random.Generator | None):
     order = rng.permutation(n) if rng is not None else np.arange(n)
     for start in range(0, n, batch_size):
         yield order[start : start + batch_size]
@@ -115,7 +115,7 @@ def _holdout_mae(model, head, smiles: np.ndarray, y: torch.Tensor, samples, batc
     err = torch.zeros(y.shape[1])
     count = torch.zeros(y.shape[1])
     with torch.no_grad():
-        for idx in _batches(len(smiles), batch_size, None):
+        for idx in batches(len(smiles), batch_size, None):
             e, c = masked_abs_error(_forward(model, head, smiles, idx, samples).float().cpu(), y[idx])
             err += e
             count += c
@@ -128,12 +128,12 @@ def _predict(model, head, smiles: np.ndarray, samples, batch_size: int) -> np.nd
     head.eval()
     out = []
     with torch.no_grad():
-        for idx in _batches(len(smiles), batch_size, None):
+        for idx in batches(len(smiles), batch_size, None):
             out.append(_forward(model, head, smiles, idx, samples).float().cpu().numpy())
     return np.concatenate(out)
 
 
-def _snapshot(*modules: nn.Module) -> list[dict[str, torch.Tensor]]:
+def snapshot(*modules: nn.Module) -> list[dict[str, torch.Tensor]]:
     return [{k: v.detach().cpu().clone() for k, v in m.state_dict().items()} for m in modules]
 
 
@@ -233,12 +233,12 @@ class AtomJEPABackend(Backend):
             weight_decay=args.weight_decay,
         )
 
-        best_mae, best_epoch, best_state, wait = float("inf"), 0, _snapshot(model, head), 0
+        best_mae, best_epoch, best_state, wait = float("inf"), 0, snapshot(model, head), 0
         for epoch in range(1, args.epochs + 1):
             model.train()
             head.train()
             total, seen = 0.0, 0
-            for idx in tqdm(list(_batches(len(fit_smiles), args.batch_size, np.random.default_rng(args.seed * 1000 + epoch))), desc=f"Epoch {epoch}", unit="batch", leave=False):
+            for idx in tqdm(list(batches(len(fit_smiles), args.batch_size, np.random.default_rng(args.seed * 1000 + epoch))), desc=f"Epoch {epoch}", unit="batch", leave=False):
                 pred = _forward(model, head, fit_smiles, idx, samples).float()
                 err, n = masked_abs_error(pred, y_fit_t[idx].to(pred.device))
                 if n.sum() == 0:
@@ -253,7 +253,7 @@ class AtomJEPABackend(Backend):
             improved = mae < best_mae
             print(f"Epoch {epoch}/{args.epochs} train_mae {total / max(seen, 1):.4f} holdout_mae {mae:.4f}{' *' if improved else ''}")
             if improved:
-                best_mae, best_epoch, best_state, wait = mae, epoch, _snapshot(model, head), 0
+                best_mae, best_epoch, best_state, wait = mae, epoch, snapshot(model, head), 0
             else:
                 wait += 1
                 if wait >= args.patience:

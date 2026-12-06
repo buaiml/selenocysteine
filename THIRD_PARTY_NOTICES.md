@@ -119,6 +119,20 @@ repository; each is fetched from its author's release.
   extractors through the `atom-jepa` package. Paper: "Atom-JEPA: Joint-Embedding Predictive
   Architecture for 3D Atomistic Systems" (arXiv:2610.08400).
 
+### ChemBERTa-2
+
+- Source: https://huggingface.co/DeepChem/ChemBERTa-77M-MLM (weights, MIT); code
+  https://github.com/seyonechithrananda/bert-loves-chemistry (MIT)
+- Used in: `src/representations/chemberta.py`, and as a fine-tuning start point via
+  `fm train --model chemberta` (`src/models/training/chemberta.py`)
+- What was taken: the pretrained masked-language-modelling checkpoint trained on 77M PubChem SMILES,
+  loaded through `transformers` as a fixed feature extractor (mean-pooled final hidden states) and as a
+  fine-tuning start point. Paper: Ahmad et al., "ChemBERTa-2: Towards Chemical Foundation Models"
+  (arXiv:2209.01712).
+- Changes: wrapped in the `Representation` interface, batched with a progress bar, invalid SMILES give an
+  all-NaN row, the MLM head and the pooler are dropped, and fine-tuned encoders are saved as a state dict
+  beside the hub id they started from.
+
 ### CheMeleon
 
 - Source: https://github.com/JacksonBurns/chemeleon (MIT), weights from Zenodo record
@@ -219,6 +233,7 @@ the project relies on them directly for its scientific results; the full depende
 | polars | MIT | Dataframes |
 | PyTorch | BSD-3-Clause | Tensors, GPU execution |
 | torch-geometric | MIT | Graph batching for Monroe |
+| transformers | Apache-2.0 | Loading and fine-tuning the ChemBERTa-2 encoder and its SMILES tokenizer |
 | mordredcommunity | BSD-3-Clause | 2D Mordred descriptors (Moriwaki et al., J Cheminform 2018, 10:4) |
 | dimorphite-dl | Apache-2.0 | Protonation-state enumeration (Ropp et al., J Cheminform 2019, 11:14) |
 | tblite | **LGPL-3.0** | GFN2-xTB single points; note the copyleft terms before distributing a linked binary |

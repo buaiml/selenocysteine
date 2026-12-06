@@ -6,6 +6,7 @@ numpy
 tqdm
 matplotlib
 torch>=2.8
+transformers
 chemprop==2.2.3
 mordredcommunity
 xgboost

@@ -6,6 +6,7 @@ register it in BACKENDS below. Shared data handling lives in common.py.
 
 from selenocysteine.models.training.atom_jepa import AtomJEPABackend
 from selenocysteine.models.training.base import Backend
+from selenocysteine.models.training.chemberta import ChemBERTaBackend
 from selenocysteine.models.training.chemprop import ChempropBackend
 from selenocysteine.models.training.unimol import UnimolBackend
 
@@ -13,6 +14,7 @@ BACKENDS: dict[str, Backend] = {
     "chemprop": ChempropBackend("chemprop"),
     "chemeleon": ChempropBackend("chemeleon", foundation="chemeleon"),  # chemprop started from CheMeleon weights
     "unimol": UnimolBackend("unimol"),
+    "chemberta": ChemBERTaBackend("chemberta"),
     "atom_jepa": AtomJEPABackend("atom_jepa", "molecules"),
     "atom_jepa_bio": AtomJEPABackend("atom_jepa_bio", "bio"),  # same, started from the PCBA bioassay-trained encoder
 }
