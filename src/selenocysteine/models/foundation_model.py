@@ -34,6 +34,9 @@ from selenocysteine.data_tools.paths import DATA_DIR, FEATURE_DIR, RESULTS_DIR
 from selenocysteine.models.run_log import RUNS_DIR, clean_interrupt, list_runs
 from selenocysteine.representations.atom_jepa import cache_name as atom_jepa_cache_name
 from selenocysteine.representations.atom_jepa import cache_prefix as atom_jepa_cache_prefix
+from selenocysteine.representations.chemberta import PRETRAINED_CACHE_STEM as CHEMBERTA_PRETRAINED_CACHE_STEM
+from selenocysteine.representations.chemberta import cache_name as chemberta_cache_name
+from selenocysteine.representations.chemberta import cache_prefix as chemberta_cache_prefix
 from selenocysteine.representations.chemprop_weights import cache_name as chemprop_cache_name
 from selenocysteine.representations.chemprop_weights import cache_prefix as chemprop_cache_prefix
 from selenocysteine.representations.foundation_alias import ALIAS_FILE, ensure_aliases, set_alias
@@ -111,6 +114,17 @@ KINDS = {
         "model_0.pth",
         unimol_cache_name,
         unimol_cache_prefix,
+    ),
+    "chemberta": Kind(
+        "chemberta",
+        RESULTS_DIR / "chemberta",
+        "CHEMBERTA_MODEL_HOME",
+        _LR_SEED,
+        "lr{lr}_s{seed}",
+        Path("encoder.pt"),
+        "encoder.pt",
+        chemberta_cache_name,
+        chemberta_cache_prefix,
     ),
     **{
         name: Kind(
@@ -190,6 +204,18 @@ def _chemeleon_weights() -> list[Path]:
     return [_CHECKPOINT_PATH]
 
 
+def _chemberta_weights() -> list[Path]:
+    """The ChemBERTa-2 checkpoint transformers downloads into the Hugging Face hub cache."""
+    from selenocysteine.representations.chemberta import MODEL_ID
+
+    snapshots = _hf_hub() / f"models--{MODEL_ID.replace('/', '--')}" / "snapshots"
+    if not snapshots.is_dir():
+        return []
+    return sorted(p for d in snapshots.glob("*") for p in d.glob("*.safetensors")) or sorted(
+        p for d in snapshots.glob("*") for p in d.glob("*.bin")
+    )
+
+
 def _monroe_weights() -> list[Path]:
     from selenocysteine.representations.monroe import _CHECKPOINT_DIR
 
@@ -209,10 +235,13 @@ class Foundation:
 
     @property
     def pretrained_stem(self) -> str | None:
+        """The cache stem the pretrained encoder's embeddings are written under (see inputs._CACHE_STEMS)."""
         if self.pretrained is None:
             return None
-        return UNIMOL_PRETRAINED_CACHE_STEM if self.pretrained == "unimol" else self.pretrained
+        return _PRETRAINED_STEMS.get(self.pretrained, self.pretrained)
 
+
+_PRETRAINED_STEMS = {"unimol": UNIMOL_PRETRAINED_CACHE_STEM, "chemberta": CHEMBERTA_PRETRAINED_CACHE_STEM}
 
 CATALOG: dict[str, Foundation] = {
     f.name: f
@@ -222,6 +251,13 @@ CATALOG: dict[str, Foundation] = {
         Foundation("unimol", f"Uni-Mol v2 {UNIMOL_SIZE} 3D encoder", "unimol", "unimol", _unimol_weights),
         Foundation("atom_jepa", "Atom-JEPA EquiformerV3 encoder, pretrained on 19M molecules", "atom_jepa", "atom_jepa", _atom_jepa_weights("molecules")),
         Foundation("atom_jepa_bio", "Atom-JEPA continued on ~1.5M PCBA bioassay molecules", "atom_jepa_bio", "atom_jepa_bio", _atom_jepa_weights("bio")),
+        Foundation(
+            "chemberta",
+            "ChemBERTa-2 SMILES language model, pretrained by MLM on 77M PubChem molecules",
+            "chemberta",
+            "chemberta",
+            _chemberta_weights,
+        ),
         Foundation("monroe", "Monroe GRIT 3D encoder (embedding only)", None, "monroe", _monroe_weights, trainable=False),
     )
 }

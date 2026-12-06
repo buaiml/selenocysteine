@@ -48,7 +48,7 @@ def _size(num_bytes: int) -> str:
 
 # Cache stems are "{kind}_{path slug}_{size}_{mtime}". The slug keeps only the path's last 80 characters, so
 # runs whose paths differ earlier share it and only the size and mtime tell their caches apart.
-_SPEC_KINDS = ("chemprop", UNIMOL_CACHE_STEM, "unimol", "atom_jepa_bio", "atom_jepa", "monroe")
+_SPEC_KINDS = ("chemprop", UNIMOL_CACHE_STEM, "unimol", "atom_jepa_bio", "atom_jepa", "monroe", "chemberta")
 
 
 def _aliases_by_stem(stems: list[str]) -> tuple[dict[str, str], dict[str, list[str]]]:
@@ -363,7 +363,7 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
         nargs="+",
         metavar="REPRESENTATION",
         help="A registered name, chemprop[/path/to/weights], unimol[/path/to/model_0.pth], atom_jepa[/path/encoder.pt], "
-        "monroe[/path/to/checkpoint], or 'all'",
+        "monroe[/path/to/checkpoint], chemberta[/path/encoder.pt], or 'all'",
     )
     shared(embed)
     embed.set_defaults(run=_embed)
@@ -414,7 +414,7 @@ def _embed(args: argparse.Namespace) -> None:
     if unknown:
         print(
             f"Unknown representation(s): {unknown}. Available: {list(INPUT_REGISTRY)} or chemprop[/path], "
-            "unimol[/path], atom_jepa[/path] or monroe[/path]",
+            "unimol[/path], atom_jepa[/path], monroe[/path] or chemberta[/path]",
             file=sys.stderr,
         )
         sys.exit(1)
