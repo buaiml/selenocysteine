@@ -16,3 +16,4 @@
 - Monroe finetuning
 - Hyperparameter search for FT with data subset (from https://arxiv.org/pdf/2209.01712)
 - ChemBERTa, MolFormer and other MLM models
+- AutoGluon as a model
