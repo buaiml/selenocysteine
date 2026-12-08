@@ -15,5 +15,5 @@
 - Contributing.md, focus on minimal code edits, modularity, and reusability (cache when possible)
 - Monroe finetuning
 - Hyperparameter search for FT with data subset (from https://arxiv.org/pdf/2209.01712)
-- ChemBERTa, MolFormer and other MLM models
+- ChemBERTa (x), MolFormer and other MLM models
 - AutoGluon as a model
